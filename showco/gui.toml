@@ -1649,7 +1649,7 @@ visible_when = "music_enabled"
 [[pages.sections.elements]]
 name = "music-record-effects"
 kind = "text"
-label = "Fades out setup music, mutes its X18 returns, starts a new recs session, and starts the broadcast."
+label = "Fades out setup music, mutes its X18 returns, and starts a new recs session. Start Twitch separately."
 visible_when = "music_enabled"
 
 [[pages.sections.elements]]
@@ -1675,7 +1675,7 @@ visible_when = "music_enabled"
 [[pages.sections.elements]]
 name = "music-close-cancel"
 kind = "action_button"
-label = "Abandon a failed closing sequence; restart recording and broadcasting"
+label = "Abandon a failed closing sequence; restart recording. Start Twitch separately."
 action = "music-close-cancel"
 visible_when = "music_enabled"
 

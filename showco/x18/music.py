@@ -199,6 +199,8 @@ class MusicPlayer:
         self.lock = threading.Lock()
         self.stop_requested = threading.Event()
         self.thread: threading.Thread | None = None
+        self.cleanup_thread: threading.Thread | None = None
+        self.cleanup_error: BaseException | None = None
         self.stream: sounddevice.OutputStream | None = None
         self.process: subprocess.Popen[bytes] | None = None
         self.status_value = MusicPlayerStatus()
@@ -224,7 +226,12 @@ class MusicPlayer:
             dtype='float32',
             blocksize=BLOCK_FRAMES,
         )
-        stream.start()
+        self.stream = stream
+        try:
+            stream.start()
+        except sounddevice.PortAudioError:
+            self.stop(0)
+            raise
         with self.lock:
             self.stream = stream
             self.stop_requested.clear()
@@ -239,11 +246,20 @@ class MusicPlayer:
                 name='showco music',
                 daemon=True,
             )
-            self.thread.start()
+            try:
+                self.thread.start()
+            except RuntimeError as error:
+                self.thread = None
+                startup_error = error
+            else:
+                startup_error = None
+        if startup_error is not None:
+            self.stop(0)
+            raise OSError('Could not start music playback') from startup_error
         self.fade_to(1.0, fade_seconds)
 
     def stop(self, fade_seconds: float) -> None:
-        if self.thread is None:
+        if self.thread is None and self.stream is None:
             return
         self.fade_to(0.0, fade_seconds)
         self.stop_requested.set()
@@ -251,8 +267,9 @@ class MusicPlayer:
             if self.process is not None:
                 self.process.terminate()
             thread = self.thread
-        thread.join(timeout=5)
-        if thread.is_alive():
+        if thread is not None:
+            thread.join(timeout=5)
+        if thread is not None and thread.is_alive():
             with self.lock:
                 self.status_value = self.status_value.model_copy(
                     update={
@@ -261,10 +278,33 @@ class MusicPlayer:
                     }
                 )
             raise TimeoutError('Music player did not stop within 5 seconds')
+        if self.stream is not None:
+            if self.cleanup_thread is None:
+                stream = self.stream
+                self.cleanup_error = None
+
+                def close_stream() -> None:
+                    try:
+                        stream.close()
+                    except (OSError, sounddevice.PortAudioError) as error:
+                        self.cleanup_error = error
+
+                self.cleanup_thread = threading.Thread(
+                    target=close_stream, name='showco-audio-close', daemon=True
+                )
+                try:
+                    self.cleanup_thread.start()
+                except RuntimeError as error:
+                    self.cleanup_thread = None
+                    raise OSError('Could not start audio cleanup') from error
+            self.cleanup_thread.join(timeout=5)
+            if self.cleanup_thread.is_alive():
+                raise TimeoutError('Audio device did not close within 5 seconds')
+            if self.cleanup_error is not None:
+                self.cleanup_thread = None
+                raise self.cleanup_error
         with self.lock:
-            if self.stream is not None:
-                self.stream.stop()
-                self.stream.close()
+            self.cleanup_thread = None
             self.stream = None
             self.thread = None
             self.process = None
@@ -332,10 +372,12 @@ class MusicPlayer:
             self.status_value = self.status_value.model_copy(update={'track': track})
         try:
             assert process.stdout is not None
+            played = False
             while not self.stop_requested.is_set():
                 data = process.stdout.read(BLOCK_FRAMES * 2 * 4)
                 if not data:
                     break
+                played = True
                 samples = np.frombuffer(data, dtype=np.float32).reshape(-1, 2)
                 output = np.zeros((samples.shape[0], X18_CHANNELS), dtype=np.float32)
                 with self.lock:
@@ -359,6 +401,8 @@ class MusicPlayer:
                     self.process = None
         if returncode != 0 and not self.stop_requested.is_set():
             raise OSError(f'ffmpeg exited with status {returncode}')
+        if not played and not self.stop_requested.is_set():
+            raise OSError('ffmpeg produced no audio samples')
 
 
 def audio_files(paths: list[Path]) -> list[Files]:

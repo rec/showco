@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+import sounddevice
 from reccy.configuration import settings
 from reccy.protocol import ipc, rpc
 
@@ -51,6 +52,10 @@ def controller(
     recs = mock.Mock()
     recs.pause_recording.return_value = True
     recs.action.return_value = result()
+    recs.status.return_value = models.RecsStatus(
+        service=models.ServiceStatus(name='recs', state='connected'),
+        snapshot_available=True,
+    )
     player = mock.Mock()
     player.status.return_value = x18_music.MusicPlayerStatus()
     routing = mock.Mock()
@@ -1193,6 +1198,111 @@ def test_music_skips_non_audio_files_and_reports_failed_decoder(
     )
     assert factory.call_args.kwargs['stderr'] == subprocess.DEVNULL
     player.stop(0)
+
+
+@pytest.mark.parametrize('duration', [float('inf'), float('-inf'), float('nan'), 0, -1])
+def test_music_rejects_invalid_fade_duration(duration: float) -> None:
+    with pytest.raises(ValueError):
+        music.MusicConfig(fade_seconds=duration)
+
+
+def test_record_resumes_paused_session_and_refuses_unavailable_recorder() -> None:
+    value, recs, player, routing = controller()
+    assert value.record().ok
+    recs.reset_mock()
+    recs.status.return_value = models.RecsStatus(
+        service=models.ServiceStatus(name='recs', state='connected'),
+        snapshot_available=True,
+        paused=True,
+    )
+    assert value.record().ok
+    recs.action.assert_called_once_with('resume_recording')
+    recs.reset_mock()
+    recs.status.return_value = models.RecsStatus(
+        service=models.ServiceStatus(name='recs', state='offline')
+    )
+    assert not value.record().ok
+    recs.action.assert_not_called()
+
+
+@pytest.mark.parametrize('failure', ['stream', 'thread', 'empty'])
+def test_music_cleans_up_failed_start_and_rejects_empty_audio(
+    tmp_path: Path,
+    failure: str,
+) -> None:
+    track = tmp_path / 'empty.flac'
+    track.touch()
+    stream = mock.Mock()
+    process = mock.Mock()
+    process.stdout = io.BytesIO()
+    process.poll.return_value = 0
+    process.wait.return_value = 0
+    factory = mock.Mock(return_value=process)
+    player = x18_music.MusicPlayer(
+        [17, 18],
+        ['X18'],
+        query_devices=lambda: [],
+        stream_factory=lambda **kwargs: stream,
+        process_factory=factory,
+    )
+    original_start = threading.Thread.start
+
+    def start(thread: threading.Thread) -> None:
+        if failure == 'thread' and thread.name == 'showco music':
+            raise RuntimeError('no thread available')
+        original_start(thread)
+
+    if failure == 'stream':
+        stream.start.side_effect = sounddevice.PortAudioError('cannot start')
+    with (
+        mock.patch('showco.x18.music.find_audio_device', return_value=(0, 'X18')),
+        mock.patch.object(threading.Thread, 'start', start),
+    ):
+        if failure == 'empty':
+            player.start([track], 0)
+            assert player.thread is not None
+            player.thread.join(timeout=1)
+            assert player.status().state == 'failed'
+            assert 'no audio samples' in str(player.status().error)
+            assert factory.call_count == 1
+            player.stop(0)
+        else:
+            with pytest.raises((OSError, sounddevice.PortAudioError)):
+                player.start([track], 0)
+    stream.close.assert_called_once()
+    player.stop(0)
+
+
+def test_stalled_audio_close_is_bounded_and_does_not_hold_player_lock() -> None:
+    entered = threading.Event()
+    release = threading.Event()
+    stream = mock.Mock()
+
+    def close() -> None:
+        entered.set()
+        release.wait(timeout=10)
+
+    stream.close.side_effect = close
+    player = x18_music.MusicPlayer([17, 18], ['X18'])
+    player.stream = stream
+    original_join = threading.Thread.join
+
+    def join(thread: threading.Thread, timeout: float | None = None) -> None:
+        original_join(thread, timeout=0.05)
+
+    try:
+        with mock.patch.object(threading.Thread, 'join', join):
+            with pytest.raises(TimeoutError, match='Audio device did not close'):
+                player.stop(0)
+            assert entered.is_set()
+            assert player.lock.acquire(blocking=False)
+            player.lock.release()
+            with pytest.raises(TimeoutError):
+                player.stop(0)
+            stream.close.assert_called_once()
+    finally:
+        release.set()
+        player.stop(0)
 
 
 def test_music_stop_keeps_stream_owned_by_live_worker() -> None:

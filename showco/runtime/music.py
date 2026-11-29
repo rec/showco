@@ -5,6 +5,7 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import Future
 from functools import partial
+from math import isfinite
 from pathlib import Path
 from typing import Literal
 from weakref import proxy
@@ -42,7 +43,7 @@ class MusicConfig(BaseModel, frozen=True):
     @field_validator('fade_seconds')
     @classmethod
     def validate_fade_seconds(cls, value: float) -> float:
-        if value <= 0:
+        if not isfinite(value) or value <= 0:
             raise ValueError('fade_seconds must be positive')
         return value
 
@@ -252,6 +253,17 @@ class MusicController:
         else:
             self.closing.require_idle()
         if self.status().mode == 'record' and self.closing.status().record is None:
+            self.recs.snapshot_client.invalidate()
+            recording = self.recs.status()
+            if (
+                recording.service.state != 'connected'
+                or not recording.snapshot_available
+            ):
+                return models.ActionResult(
+                    ok=False, message='Cannot confirm recording; recs is unavailable'
+                )
+            if recording.paused:
+                return self.recs.action('resume_recording')
             return models.ActionResult(
                 ok=True,
                 message='Already in Record mode; recording and stream are unchanged',

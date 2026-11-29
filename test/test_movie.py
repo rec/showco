@@ -109,6 +109,7 @@ def test_movie_cache_reuses_validated_output_and_hashes_source_contents(
         'scripts/title_card.py',
         'scripts/media_output.py',
         'streamo/video_probe.py',
+        'streamo/image_transform.py',
         'uv.lock',
     ):
         path = renderer / name
@@ -139,7 +140,10 @@ def test_movie_cache_reuses_validated_output_and_hashes_source_contents(
         assert movie.cached_movie(recipe, tmp_path, renderer, cache) == first
         source.write_bytes(b'new')
         second = movie.cached_movie(recipe, tmp_path, renderer, cache)
-    assert build.call_count == 2
+        (renderer / 'streamo/image_transform.py').write_text('changed motion')
+        third = movie.cached_movie(recipe, tmp_path, renderer, cache)
+    assert third != second
+    assert build.call_count == 3
     assert first.read_bytes() == b'old'
     assert second.read_bytes() == b'new'
 

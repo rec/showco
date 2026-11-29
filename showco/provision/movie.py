@@ -63,6 +63,7 @@ def cached_movie(
             'scripts/title_card.py',
             'scripts/media_output.py',
             'streamo/video_probe.py',
+            'streamo/image_transform.py',
             'uv.lock',
         )
     ]
