@@ -3,10 +3,6 @@
 Keep this file for outstanding findings only. Remove each issue's section in the
 commit that completes it rather than retaining resolution notes.
 
-The remaining numbered priorities from the 26 November 2026 audit are P2
-and P3. The older operational issues below have their own acceptance criteria.
-Findings are based on source and existing tests.
-
 ## P2: Waveforms can stop reconnecting after a routine recs busy reply
 
 `WaveformBridge._run()` and `close()` omit `rpc.RemoteError`. A busy or
@@ -46,16 +42,6 @@ to move a healthy session off its fallback disk. Show expected versus actual
 destination in the readiness check without silently changing the recording
 destination or splitting a session. Add missing, late-mounted, wrong-volume,
 and full-drive cases, including automount behavior on the Pi.
-
-## P2: Soundcheck can credit a different recording from the sample it started
-
-`Soundcheck.record_start()` saves an aggregate recorded-seconds baseline but
-no session or per-input identity. `Soundcheck.check()` can count growth from
-another input or a replacement session on the same disk. Its playback check
-records the operator's attestation without knowing which session was played.
-Bind the sample evidence to the session and selected inputs, and keep the
-operator's playback confirmation explicit. Test a new session and loss of
-the main instrument while another channel keeps writing.
 
 ## P2: Monitoring reacts to missed deadlines by catching up at full speed
 
@@ -168,14 +154,7 @@ DHCP readiness from mDNS lookup and SSH connection time.
 Cable testing is a separate utility, not an expected runtime workflow. Its
 results do not need to become live-show faults.
 
-`showco-errors.txt` intentionally describes exactly the last invocation. Starting
-another invocation replaces the previous diagnostic; retaining failure history
-across invocations is not a requirement.
-
 Automated verification does not replace physical acceptance of Pi networking,
 X18 routing, audio output, or broadcast delivery. Those checks remain in the
 existing hardware plans.
 
-## Additional work beyond the prompt
-
-None.

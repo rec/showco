@@ -30,6 +30,3 @@ Extend `showco report` with set-list markers, recovery history, service versions
 and operator notes where available. Keep observations and verified media
 evidence distinct.
 
-## Additional work beyond the prompt
-
-None.
