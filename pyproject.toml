@@ -1,7 +1,7 @@
 [project]
 name = "showco"
 version = "0.3.0"
-description = "🎪 Local show control for recs and streamo 🎪"
+description = "🎪 Local show control for recs, lyte and streamo 🎪"
 requires-python = ">=3.13"
 classifiers = [
     "Programming Language :: Python :: 3",

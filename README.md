@@ -1,4 +1,4 @@
-# showCo
+# 🎪 `showco`: Local show control for recs, lyte and streamo 🎪
 
 showCo is the browser-facing control and status service for a self-contained
 live-show system. It coordinates recording through recs, optional lighting
