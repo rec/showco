@@ -92,16 +92,18 @@ Keep passwords, stream keys, tokens and client secrets there.
 | `[lyte]` | Enable lighting and select a file relative to the lyte checkout. |
 | `[gui].path` | GUI TOML path relative to the showCo checkout. |
 
-Save external Wi-Fi in named tables such as `[networks.external.wifi.home]`,
-with `name` in public configuration and `password` under the same table in
-secrets. Earlier entries have higher preference. Existing active connections
-are preserved; priority does not force a switch. Enterprise authentication and
-captive portals are unsupported.
+NetworkManager can connect using Wi-Fi profiles already saved on the Pi,
+including by Raspberry Pi Imager. No showCo network name or password is needed.
+To let showCo manage an external profile, set its `name` in a table such as
+`[networks.external.wifi.home]` and its `password` under the same table in
+secrets. Use `open = true` only for an open network. A name alone leaves saved
+profiles untouched. Earlier managed entries have higher autoconnect priority.
 
 Topology is `public` (external Wi-Fi and mixer Ethernet), `private` (hotspot
 bridged to mixer Ethernet), or `mixed` (separate private and external Wi-Fi
-adapters). An empty value selects automatically. Startup tries saved external
-profiles once if disconnected, then monitors without repeated activation.
+adapters). An empty value selects automatically. showCo reports active Wi-Fi
+client connections separately from the private hotspot and leaves reconnection
+to NetworkManager.
 
 With `restrict_external_ingress = true`, external interfaces accept SSH and mDNS;
 reach the panel through private Wi-Fi or `showco panel`. This requires private

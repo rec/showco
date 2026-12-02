@@ -81,7 +81,9 @@ class NetworkConfigTests(unittest.TestCase):
     def test_saved_external_profiles_use_separate_adapter_and_ordered_preferences(
         self,
     ) -> None:
-        configuration = make_network_config(external_wifi_name='Home Wi-Fi')
+        configuration = make_network_config(
+            external_wifi_name='Home Wi-Fi', external_wifi_password='home-secret'
+        )
         configuration.networks['external']['wifi']['venue'] = Network(
             name="Venue ' Wi-Fi", password='venue-secret'
         )
@@ -107,10 +109,11 @@ class NetworkConfigTests(unittest.TestCase):
             self.assertNotIn('connection up', script)
             self.assertNotIn('device disconnect', script)
         self.assertIn('showco-external-home', profiles[0][2])
-        self.assertIn('wifi-sec.key-mgmt none', profiles[0][2])
+        self.assertIn('wifi-sec.key-mgmt wpa-psk', profiles[0][2])
         self.assertIn('showco-external-venue', profiles[1][2])
         self.assertIn(
-            'wifi-sec.key-mgmt wpa-psk wifi-sec.psk venue-secret', profiles[1][2]
+            'wifi-sec.key-mgmt wpa-psk wifi-sec.psk-flags 0 wifi-sec.psk venue-secret',
+            profiles[1][2],
         )
 
     def test_network_config_options_accept_existing_flags(self) -> None:
@@ -129,45 +132,39 @@ class NetworkConfigTests(unittest.TestCase):
         self.assertEqual(str(options.secrets), '/secrets.toml')
         self.assertTrue(options.dry_run)
 
-    def test_default_topology_without_external_network_is_private(self) -> None:
-        config = make_network_config(external_wifi_name='')
-
+    def test_existing_uplink_needs_no_external_wifi_configuration(self) -> None:
+        configuration = make_network_config(x18=False)
+        uplink = network_config.WifiInterface(
+            name='wlan0', connected=True, connection='Imager Wi-Fi'
+        )
+        assignment = network_config.assign_wifi([uplink], swap_wifi=False)
+        topology = network_config.select_topology(configuration, assignment)
+        self.assertEqual(topology, network_config.NetworkTopology.PUBLIC)
         self.assertEqual(
-            network_config.select_topology(config, True),
-            network_config.NetworkTopology.PRIVATE,
+            network_config.network_commands(configuration, assignment, topology), []
         )
 
-    def test_default_topology_with_second_wifi_and_external_network_is_mixed(
-        self,
-    ) -> None:
-        config = make_network_config(external_wifi_name='Venue')
+        spare = network_config.WifiInterface(name='wlan1')
+        assignment = network_config.assign_wifi([uplink, spare], swap_wifi=False)
+        topology = network_config.select_topology(configuration, assignment)
+        self.assertEqual(topology, network_config.NetworkTopology.MIXED)
+        commands = network_config.network_commands(configuration, assignment, topology)
+        self.assertIn('wlan1', commands[0])
+        self.assertNotIn('wlan0', str(commands))
 
+    def test_external_profile_changes_require_explicit_management(self) -> None:
+        configuration = make_network_config(external_wifi_name='Home Wi-Fi')
+        interface = network_config.WifiInterface(name='wlan0')
         self.assertEqual(
-            network_config.select_topology(config, True),
-            network_config.NetworkTopology.MIXED,
+            network_config.external_wifi_commands(configuration, interface), []
         )
-
-    def test_default_topology_without_second_wifi_and_streamo_is_private(self) -> None:
-        config = make_network_config(external_wifi_name='Venue')
-
-        self.assertEqual(
-            network_config.select_topology(config, False),
-            network_config.NetworkTopology.PRIVATE,
+        configuration.networks['external']['wifi']['guest'] = Network(
+            name='Guest', open=True
         )
-
-    def test_default_topology_with_streamo_and_one_wifi_is_public(self) -> None:
-        config = make_network_config(external_wifi_name='Venue', stream_enabled=True)
-
-        self.assertEqual(
-            network_config.select_topology(config, False),
-            network_config.NetworkTopology.PUBLIC,
-        )
-
-    def test_streamo_without_external_network_is_error(self) -> None:
-        config = make_network_config(external_wifi_name='', stream_enabled=True)
-
-        with self.assertRaises(SystemExit):
-            network_config.select_topology(config, False)
+        [command] = network_config.external_wifi_commands(configuration, interface)
+        self.assertNotIn('showco-external-home', command[2])
+        self.assertIn('showco-external-guest remove wifi-sec', command[2])
+        self.assertNotIn('key-mgmt none', command[2])
 
     def test_restricted_external_ingress_requires_a_private_hotspot(self) -> None:
         config = make_network_config(restrict_external_ingress=True)
@@ -385,6 +382,7 @@ class NetworkConfigTests(unittest.TestCase):
             make_network_config(
                 x18=False,
                 external_wifi_name='Livebox-F13E',
+                external_wifi_password='home secret',
                 topology=network_config.NetworkTopology.MIXED,
                 private_wifi_password='private password',
             ),

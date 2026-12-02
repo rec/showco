@@ -84,10 +84,6 @@ configure_network() {
   local configuration_hash
   local status
 
-  if [[ -z "$EXTERNAL_WIFI_CONFIG" ]]; then
-    printf 'Skipping network configuration: networks.external.wifi is empty.\n'
-    return
-  fi
   if [[ -z "$PRIVATE_WIFI_PASSWORD" || "$PRIVATE_WIFI_PASSWORD" == TODO ]]; then
     printf 'Skipping network configuration: networks.internal.wifi.password is not set.\n'
     return

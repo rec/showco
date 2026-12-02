@@ -445,7 +445,7 @@ def make_server(
     if music_controller is not None:
         music_controller.start_usb_routing()
     if external_wifi is not None:
-        external_wifi.connect()
+        external_wifi.check_startup()
     if waveforms is not None:
         waveforms.start()
     if performance is not None:

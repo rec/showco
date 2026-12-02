@@ -183,7 +183,9 @@ class ProvisionTests(unittest.TestCase):
         self.assertTrue(provision_remote.call_args.kwargs['upgrade'])
 
     def test_network_preflight_rejects_ssh_interface_as_hotspot(self) -> None:
-        config = make_config(values(networks=networks(x18=False)))
+        config = make_config(
+            values(networks=networks(x18=False), network={'topology': 'private'})
+        )
         with (
             mock.patch(
                 'showco.provision.ssh.capture_ssh',
@@ -213,7 +215,7 @@ class ProvisionTests(unittest.TestCase):
         self.assertEqual(
             capture_ssh.call_args_list[1].args, (config, remote.SSH_ROUTE_COMMAND)
         )
-        self.assertEqual(topology, network_config.NetworkTopology.PRIVATE)
+        self.assertEqual(topology, network_config.NetworkTopology.MIXED)
 
     def test_network_preflight_reuses_existing_private_hotspot(self) -> None:
         config = make_config(values(networks=networks(x18=False)))
@@ -226,7 +228,7 @@ class ProvisionTests(unittest.TestCase):
         ):
             topology = remote.preflight_network(config)
 
-        self.assertEqual(topology, network_config.NetworkTopology.PRIVATE)
+        self.assertEqual(topology, network_config.NetworkTopology.MIXED)
 
     def test_captured_ssh_output_is_returned(self) -> None:
         with mock.patch(

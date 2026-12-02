@@ -166,9 +166,7 @@ def preflight_network(
     assignment = network.assign_wifi(
         interfaces, provision_config.network.swap_wifi, protected_interface
     )
-    topology = network.select_topology(
-        provision_config, assignment.secondary is not None
-    )
+    topology = network.select_topology(provision_config, assignment)
     network.network_commands(
         provision_config, assignment, topology, protected_interface
     )

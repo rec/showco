@@ -26,6 +26,7 @@ class Network(BaseModel, frozen=True):
     ip_address: str = ''
     subnet: str = ''
     password: str = ''
+    open: bool = False
 
 
 class NetworkConfig(BaseModel, frozen=True):
@@ -290,6 +291,10 @@ def networks_value(
 
 def network_value(values: dict[str, object], name: str, subnet: str) -> Network:
     ip_address = values.get('ip_address')
+    password = string_value(values, 'password')
+    open_network = bool_value(values, 'open', default=False)
+    if open_network and password:
+        sys.exit(f'ERROR: {name} cannot set both open and password')
     return Network(
         name=string_value(values, 'name'),
         subnet=subnet,
@@ -302,7 +307,8 @@ def network_value(values: dict[str, object], name: str, subnet: str) -> Network:
             if ip_address is not None
             else ''
         ),
-        password=string_value(values, 'password'),
+        password=password,
+        open=open_network,
     )
 
 

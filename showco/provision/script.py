@@ -81,6 +81,7 @@ def remote_command(
         ),
         'EXTERNAL_WIFI_CONFIG': '\n'.join(
             f'[networks.external.wifi.{dumps(k)}]\nname = {dumps(n.name)}'
+            + ('\nopen = true' if n.open else '')
             for k, n in external.items()
         ),
         'EXTERNAL_WIFI_SECRETS': '\n'.join(

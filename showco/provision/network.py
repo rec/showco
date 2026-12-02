@@ -90,7 +90,7 @@ def configure_network(
     assignment = assign_wifi(
         interfaces, provision_config.network.swap_wifi, protected_interface
     )
-    topology = select_topology(provision_config, assignment.secondary is not None)
+    topology = select_topology(provision_config, assignment)
     commands = network_commands(
         provision_config, assignment, topology, protected_interface
     )
@@ -205,20 +205,17 @@ def assign_wifi(
 
 
 def select_topology(
-    provision_config: config.Config, has_second_wifi: bool
+    provision_config: config.Config, assignment: WifiAssignment
 ) -> NetworkTopology:
     topology = topology_value(provision_config.network.topology)
     if topology is not None:
         return topology
-    if not config.networks_at(provision_config, 'external', 'wifi'):
-        if provision_config.stream.enabled:
-            sys.exit(
-                'ERROR: networks.external.wifi must contain at least one network '
-                'when stream.enabled is true'
-            )
-        return NetworkTopology.PRIVATE
-    if has_second_wifi:
+    if assignment.secondary is not None:
         return NetworkTopology.MIXED
+    if assignment.primary.connection == PRIVATE_WIFI_CONNECTION:
+        return NetworkTopology.PRIVATE
+    if assignment.primary.connected:
+        return NetworkTopology.PUBLIC
     if provision_config.stream.enabled:
         return NetworkTopology.PUBLIC
     return NetworkTopology.PRIVATE
@@ -257,8 +254,6 @@ def network_commands(
             'ERROR: cannot use the Wi-Fi interface carrying SSH for the private '
             'hotspot; connect through another interface first'
         )
-    if topology in (NetworkTopology.PUBLIC, NetworkTopology.MIXED):
-        require_external_network(provision_config)
     commands = []
     x18_network = config.x18(provision_config)
     if x18_network is not None and topology == NetworkTopology.PUBLIC:
@@ -310,11 +305,14 @@ def external_wifi_commands(
     networks = config.networks_at(provision_config, 'external', 'wifi')
     commands = []
     for i, (k, n) in enumerate(networks.items()):
+        if not n.password and not n.open:
+            continue
         connection = shlex_quote(f'showco-external-{k}')
         security = (
-            f'wifi-sec.key-mgmt wpa-psk wifi-sec.psk {shlex_quote(n.password)}'
+            f'wifi-sec.key-mgmt wpa-psk wifi-sec.psk-flags 0 '
+            f'wifi-sec.psk {shlex_quote(n.password)} '
             if n.password
-            else 'wifi-sec.key-mgmt none'
+            else ''
         )
         script = '\n'.join(
             [
@@ -327,11 +325,19 @@ def external_wifi_commands(
                 f'connection.interface-name {shlex_quote(interface.name)} '
                 f'802-11-wireless.ssid {shlex_quote(n.name)} '
                 '802-11-wireless.mode infrastructure '
-                f'{security} ipv4.method auto ipv6.method auto '
+                f'{security}ipv4.method auto ipv6.method auto '
                 f'connection.autoconnect-priority {max(-999, 999 - i)} '
                 'connection.autoconnect yes',
             ]
         )
+        if n.open:
+            script += (
+                '\nsecurity=$(nmcli -g wifi-sec.key-mgmt connection show '
+                f'{connection})\n'
+                'if [ -n "$security" ] && [ "$security" != -- ]; then\n'
+                f'  sudo nmcli connection modify {connection} remove wifi-sec\n'
+                'fi'
+            )
         commands.append(['bash', '-c', script])
     return commands
 
@@ -519,11 +525,6 @@ def ip_network(subnet: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
         return ipaddress.ip_network(subnet, strict=False)
     except ValueError:
         sys.exit('ERROR: networks.internal.wired.x18.subnet must be a valid IP subnet')
-
-
-def require_external_network(provision_config: config.Config) -> None:
-    if not config.networks_at(provision_config, 'external', 'wifi'):
-        sys.exit('ERROR: networks.external.wifi must contain at least one network')
 
 
 def topology_value(value: object) -> NetworkTopology | None:

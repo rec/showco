@@ -10,128 +10,68 @@ from showco.runtime.network import ExternalWifi
 
 class NetworkManager:
     def __init__(self) -> None:
-        self.profiles = {'home': ('wlan0', 999), 'venue': ('wlan0', 998)}
-        self.active: list[tuple[str, str]] = []
-        self.states: dict[str, str] = {}
-        self.modes: dict[str, str] = {'private': 'ap', 'existing': 'infrastructure'}
-        self.failures: dict[str, str] = {}
-        self.calls: list[list[str]] = []
-        self.timeouts: list[float] = []
+        self.active = 'private:wifi:wlan1:activated\n'
+        self.devices = 'wlan0:wifi\nwlan1:wifi\nbr-x18:bridge\n'
         self.now = 0.0
-        self.command_seconds = 0.0
 
     def run(
         self, command: list[str], **options: object
     ) -> subprocess.CompletedProcess[str]:
-        self.calls.append(command)
-        timeout = float(str(options['timeout']))
-        self.timeouts.append(timeout)
-        self.now += min(self.command_seconds, timeout)
-        if self.command_seconds >= timeout:
-            raise subprocess.TimeoutExpired(command, timeout)
-        if command[1:4] == ['-t', '-f', 'NAME,UUID']:
-            output = ''.join(f'showco-external-{k}:{k}\n' for k in self.profiles)
-        elif 'connection.interface-name,connection.autoconnect-priority' in command:
-            interface, priority = self.profiles[command[-1]]
-            output = f'{interface}\n{priority}\n'
-        elif command[-1] == '--active':
-            output = ''.join(
-                f'{u}:wifi:{i}:{self.states.get(u, "activated")}\n'
-                for u, i in self.active
-            )
+        if command[-1] == '--active':
+            output = self.active
         elif command[2] == '802-11-wireless.mode':
-            output = self.modes[command[-1]] + '\n'
-        elif 'up' in command:
-            uuid = command[-1]
-            if error := self.failures.get(uuid):
-                return subprocess.CompletedProcess(command, 10, '', error)
-            self.active.append((uuid, self.profiles[uuid][0]))
-            self.modes[uuid] = 'infrastructure'
-            output = 'Connection successfully activated\n'
+            output = 'ap\n' if command[-1] == 'private' else 'infrastructure\n'
+        elif command[-2:] == ['device', 'status']:
+            output = self.devices
         else:
-            raise AssertionError(command)
+            raise AssertionError(f'Unexpected NetworkManager command: {command}')
         return subprocess.CompletedProcess(command, 0, output, '')
 
     def clock(self) -> float:
         return self.now
 
 
-def test_existing_external_connection_is_preserved() -> None:
+def test_existing_uplink_is_detected_without_managed_profiles() -> None:
     nm = NetworkManager()
-    nm.active = [('existing', 'wlan0'), ('private', 'wlan1')]
     wifi = ExternalWifi(nm.run, nm.clock)
-    wifi.connect()
-    assert wifi.status().connected
-    assert not any('up' in c for c in nm.calls)
+    wifi.check_startup()
+    assert wifi.status() == models.NetworkStatus(
+        message='External Wi-Fi is disconnected'
+    )
+    nm.active += 'imager-profile:wifi:wlan0:activating\n'
+    nm.now += 6
+    assert not wifi.status().connected
+    nm.active = nm.active.replace(':activating', ':activated')
+    nm.now += 6
+    assert wifi.status() == models.NetworkStatus(
+        connected=True, message='External Wi-Fi connected on wlan0'
+    )
+    nm.active = 'private:wifi:wlan1:activated\n'
+    nm.now += 6
+    assert not wifi.status().connected
 
 
-def test_disconnected_wifi_tries_profiles_in_priority_order() -> None:
+def test_hotspot_only_installation_has_no_external_wifi_status() -> None:
     nm = NetworkManager()
-    nm.profiles = dict(reversed(list(nm.profiles.items())))
-    nm.active = [('private', 'wlan1')]
-    nm.failures['home'] = 'SSID not found'
-    wifi = ExternalWifi(nm.run, nm.clock)
-    wifi.connect()
-    assert wifi.status().connected
-    assert [c[-1] for c in nm.calls if 'up' in c] == ['home', 'venue']
-    assert all(c[:3] == ['sudo', '-n', 'nmcli'] for c in nm.calls if 'up' in c)
-    assert not any('down' in c or 'modify' in c for c in nm.calls)
+    nm.devices = 'wlan1:wifi\nbr-x18:bridge\n'
+    assert ExternalWifi(nm.run, nm.clock).status() is None
 
 
-def test_network_failure_is_visible_in_front_page_faults_and_health() -> None:
+def test_disconnected_external_wifi_is_visible_in_faults_and_health() -> None:
     nm = NetworkManager()
-    nm.failures = {'home': 'SSID not found', 'venue': 'Authentication failed'}
-    wifi = ExternalWifi(nm.run, nm.clock)
-    wifi.connect()
     app = ShowcoApp(
         rehearsal.RehearsalRecsClient(),
         None,
         rehearsal.RehearsalSystemMonitor(),
         rehearsal.RehearsalMixersMonitor(),
-        external_wifi=wifi,
+        external_wifi=ExternalWifi(nm.run, nm.clock),
     )
     status = app.status()
     fault = next(f for f in status.active_faults if f.name == 'External Wi-Fi')
-    assert 'Authentication failed' in fault.message
+    assert 'disconnected' in fault.message
     assert not status.readiness.ready
     html = views.configured_page(gui_schema.current_gui().page('health'), status)
-    assert 'External Wi-Fi' in html
-    assert 'Authentication failed' in html
-
-
-def test_later_connection_clears_fault_without_more_activation_attempts() -> None:
-    nm = NetworkManager()
-    nm.failures = {'home': 'not found', 'venue': 'not found'}
-    wifi = ExternalWifi(nm.run, nm.clock)
-    wifi.connect()
-    assert not wifi.status().connected
-    nm.active = [('existing', 'wlan0')]
-    nm.now += 6
-    assert wifi.status().connected
-    assert len([c for c in nm.calls if 'up' in c]) == 2
-    nm.active = []
-    nm.now += 6
-    assert not wifi.status().connected
-    assert len([c for c in nm.calls if 'up' in c]) == 2
-
-
-def test_hotspot_on_external_adapter_is_never_replaced() -> None:
-    nm = NetworkManager()
-    nm.active = [('private', 'wlan0')]
-    wifi = ExternalWifi(nm.run, nm.clock)
-    wifi.connect()
-    assert not wifi.status().connected
-    assert 'hosting a hotspot' in wifi.status().message
-    assert not any('up' in c for c in nm.calls)
-
-
-def test_private_only_installations_do_not_require_external_wifi() -> None:
-    nm = NetworkManager()
-    nm.profiles = {}
-    wifi = ExternalWifi(nm.run, nm.clock)
-    wifi.connect()
-    assert wifi.status() is None
-    assert not any('up' in c for c in nm.calls)
+    assert 'External Wi-Fi is disconnected' in html
 
 
 @pytest.mark.parametrize(
@@ -140,62 +80,8 @@ def test_private_only_installations_do_not_require_external_wifi() -> None:
 )
 def test_network_manager_failure_is_reported(failure: Exception) -> None:
     wifi = ExternalWifi(Mock(side_effect=failure))
-    wifi.connect()
     assert not wifi.status().connected
     assert 'External Wi-Fi check failed' in wifi.status().message
-
-
-def test_startup_has_one_total_deadline() -> None:
-    nm = NetworkManager()
-    nm.command_seconds = 2
-    nm.failures = {'home': 'not found', 'venue': 'not found'}
-    for i in range(20):
-        nm.profiles[str(i)] = ('wlan0', i)
-    wifi = ExternalWifi(nm.run, nm.clock)
-    wifi.connect()
-    assert nm.now <= 30
-    assert not wifi.status().connected
-    assert max(nm.timeouts) <= 3
-
-
-def test_activation_timeout_can_fall_back_to_another_profile() -> None:
-    nm = NetworkManager()
-
-    def run(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
-        if 'up' in command and command[-1] == 'home':
-            nm.calls.append(command)
-            raise subprocess.TimeoutExpired(command, 11)
-        return nm.run(command, **options)
-
-    wifi = ExternalWifi(run, nm.clock)
-    wifi.connect()
-    assert wifi.status().connected
-    assert [c[-1] for c in nm.calls if 'up' in c] == ['home', 'venue']
-
-
-def test_activation_success_is_not_enough_without_an_active_connection() -> None:
-    nm = NetworkManager()
-
-    def run(command: list[str], **options: object) -> subprocess.CompletedProcess[str]:
-        if 'up' in command:
-            return subprocess.CompletedProcess(command, 0, 'activated', '')
-        return nm.run(command, **options)
-
-    wifi = ExternalWifi(run, nm.clock)
-    wifi.connect()
-    assert not wifi.status().connected
-    assert 'did not activate' in wifi.status().message
-
-
-def test_dhcp_pending_does_not_count_as_connected() -> None:
-    nm = NetworkManager()
-    nm.active = [('existing', 'wlan0')]
-    nm.states['existing'] = 'activating'
-    nm.failures = {'home': 'DHCP failed', 'venue': 'SSID not found'}
-    wifi = ExternalWifi(nm.run, nm.clock)
-    wifi.connect()
-    assert not wifi.status().connected
-    assert [c[-1] for c in nm.calls if 'up' in c] == ['home', 'venue']
 
 
 def test_server_checks_startup_network_without_blocking_on_failure() -> None:
@@ -209,5 +95,5 @@ def test_server_checks_startup_network_without_blocking_on_failure() -> None:
             system=rehearsal.RehearsalSystemMonitor(),
             external_wifi=wifi,
         )
-    wifi.connect.assert_called_once_with()
+    wifi.check_startup.assert_called_once_with()
     assert result.app.status().network.message == 'venue unavailable'
