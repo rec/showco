@@ -3,7 +3,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from showco.runtime import gui_schema, models, rehearsal, server, views
+from showco.runtime import models, rehearsal, server
 from showco.runtime.app import ShowcoApp
 from showco.runtime.network import ExternalWifi
 
@@ -57,7 +57,7 @@ def test_hotspot_only_installation_has_no_external_wifi_status() -> None:
     assert ExternalWifi(nm.run, nm.clock).status() is None
 
 
-def test_disconnected_external_wifi_is_visible_in_faults_and_health() -> None:
+def test_disconnected_external_wifi_is_visible_in_faults() -> None:
     nm = NetworkManager()
     app = ShowcoApp(
         rehearsal.RehearsalRecsClient(),
@@ -70,8 +70,6 @@ def test_disconnected_external_wifi_is_visible_in_faults_and_health() -> None:
     fault = next(f for f in status.active_faults if f.name == 'External Wi-Fi')
     assert 'disconnected' in fault.message
     assert not status.readiness.ready
-    html = views.configured_page(gui_schema.current_gui().page('health'), status)
-    assert 'External Wi-Fi is disconnected' in html
 
 
 @pytest.mark.parametrize(

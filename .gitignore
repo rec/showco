@@ -218,6 +218,7 @@ __marimo__/
 doc/checklist.toml
 backup
 /showco-errors.txt
+/.showco-rehearsal/
 
 # Our secrets
 showco/provision/secrets.env

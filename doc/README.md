@@ -25,13 +25,12 @@ the show controls keep the current session running until shutdown.
 - **Shutdown** cancels retries, stops Twitch, and requests Pi poweroff. Wait
   for poweroff before unplugging the Pi.
 
+**Main** shows one row per device, with a vertical peak meter for each physical
+input. A device you have seen before shows its last known layout while offline.
 Open **People** to assign a saved or new musician and instrument to a track
-and to join or split stereo pairs. Each physical channel has its own peak
-meter. A device you have seen before shows its last known layout while offline.
+and to join or split stereo pairs.
 
-**Diagnostics** opens the health and maintenance pages. Use it to verify the
-recording destination and check recording evidence for each input. Silence
-filtering can pause file growth. Performance Lock applies to protected
+Silence filtering can pause file growth. Performance Lock applies to protected
 maintenance actions. The three Main controls remain available during a show.
 
 For failed closing credits, inspect the stream and recorder before recovering.

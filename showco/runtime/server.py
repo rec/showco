@@ -397,6 +397,7 @@ def make_server(
     music_controller: music.MusicController | None = None,
     recovery_restart: Callable[[str], models.ActionResult] | None = None,
     soundcheck_disk_identity: Callable[[str], str] | None = None,
+    waveforms: WaveformBridge | None = None,
 ) -> ThreadingHTTPServer:
     handler = type('ConfiguredShowcoHandler', (ShowcoHandler,), {})
     recs_client = recs or RecsClient()
@@ -404,11 +405,8 @@ def make_server(
     streamo_restart_action = streamo_restart or (
         lambda: services.restart_service('streamo')
     )
-    waveforms = (
-        WaveformBridge(control=recs_client.control)
-        if type(recs_client) is RecsClient
-        else None
-    )
+    if waveforms is None and type(recs_client) is RecsClient:
+        waveforms = WaveformBridge(control=recs_client.control)
     system_monitor = system or SystemMonitor()
     performance = (
         PerformanceMonitor(system_monitor, recs_client.snapshot_client.status)

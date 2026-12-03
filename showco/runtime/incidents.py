@@ -144,7 +144,7 @@ def fault_details(status: models.ShowStatus) -> list[tuple[str, str, str]]:
             c.message,
             'Check the external Wi-Fi network and saved connection profile.'
             if c.name == 'External Wi-Fi'
-            else 'Open Health to inspect the service and recording disk.',
+            else 'Inspect the service and recording disk.',
         )
         for c in status.readiness.checks
         if not c.ok
@@ -153,13 +153,13 @@ def fault_details(status: models.ShowStatus) -> list[tuple[str, str, str]]:
         messages = list(dict.fromkeys(e.message for e in reversed(status.recs.errors)))
         detail = '. '.join(messages[:RECS_FAULT_MESSAGES])
         if len(messages) > RECS_FAULT_MESSAGES:
-            detail += f'. {len(messages) - RECS_FAULT_MESSAGES} more on Health'
+            detail += f'. {len(messages) - RECS_FAULT_MESSAGES} more on Errors'
         faults.insert(
             0,
             (
                 'recs recording errors',
                 detail,
-                'Check the affected inputs and storage. Open Health for details.',
+                'Check the affected inputs and storage.',
             ),
         )
     failed_inputs = [i for i in status.recording_inputs if i.fault]
@@ -192,7 +192,7 @@ def fault_details(status: models.ShowStatus) -> list[tuple[str, str, str]]:
                 'Audio writes',
                 status.recording_progress.message
                 + '; silence filtering may pause file growth',
-                'Check input signal and recording progress on Health; '
+                'Check input signal on Main and recording progress in recs; '
                 'do not restart solely because files stopped growing.',
             )
         )

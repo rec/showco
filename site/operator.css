@@ -26,9 +26,12 @@ button:disabled, option[data-offline] { color: #9da2ac; }
 [value="show-stop"] { background: #52372a; border-color: #a07452; }
 [value="show-stop"][data-twitch-live] { background: #ffab5c; border-color: #ffce9d; color: #28170b; }
 [value="show-shutdown"] { background: #4a2932; border-color: #9a5d6e; }
-#levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .3rem .6rem; }
-.level { display: flex; align-items: center; gap: .4rem; font-size: .85rem; }
-.level meter { min-width: 0; flex: 1; }
+#levels { display: grid; gap: .8rem; }
+.device-row { display: flex; align-items: end; gap: .65rem; overflow-x: auto; }
+.device-row h2 { flex: 0 0 4rem; margin: 0; font-size: 1rem; }
+.device-meters { display: flex; gap: .2rem; }
+.level { display: grid; justify-items: center; gap: .15rem; width: 1.15rem; font-size: .7rem; }
+.level meter { writing-mode: vertical-lr; direction: rtl; inline-size: 3.5rem; block-size: .6rem; }
 .level[data-unavailable] { opacity: .48; }
 .level[data-full-scale] { color: #ff9a86; }
 #assignment, #new-musician { display: flex; align-items: end; flex-wrap: wrap; gap: .6rem; margin: .85rem 0; }

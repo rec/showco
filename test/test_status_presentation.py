@@ -121,34 +121,11 @@ def test_initial_and_refreshed_status_use_the_same_text(
     actions.feed(
         views.configured_page(gui_schema.current_gui().page('actions'), status)
     )
-    health = views.configured_page(gui_schema.current_gui().page('health'), status)
     playback = views.configured_page(gui_schema.current_gui().page('playback'), status)
     expected = {
-        name: text(health, name)
-        for name in (
-            'readiness-state',
-            'recs-health',
-            'recs-snapshot',
-            'recording-progress',
-            'streamo-health',
-            'lyte-health',
-            'temperature',
-            'bitrate',
-            'recording-detail',
-            'streaming-detail',
-            'cpu-value',
-            'memory-value',
-            'disk-value',
-        )
+        n: text(playback, n)
+        for n in ('playback-state', 'playback-selection', 'playback-position')
     }
-    expected.update(
-        {
-            name: text(playback, name)
-            for name in ('playback-state', 'playback-selection', 'playback-position')
-        }
-    )
-    expected['mixer-detail'] = formatted_text(health, 'mixer_detail')
-    expected['osc-detail'] = formatted_text(health, 'osc_detail')
     show = views.configured_page(gui_schema.current_gui().page('show'), status)
     expected['recording-destination'] = text(show, 'recording-destination')
     subprocess.run(
@@ -171,12 +148,6 @@ def text(page: str, name: str) -> str:
     match = re.search(rf'id="{name}"[^>]*>(.*?)</(?:p|span)>', page, re.S)
     assert match is not None, name
     return html.unescape(re.sub(r'<[^>]+>', '', match.group(1))).strip()
-
-
-def formatted_text(page: str, format_name: str) -> str:
-    match = re.search(rf'data-format="{format_name}">(.*?)</span>', page, re.S)
-    assert match is not None, format_name
-    return html.unescape(match.group(1)).strip()
 
 
 class ActionButtons(HTMLParser):

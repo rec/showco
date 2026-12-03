@@ -19,11 +19,10 @@
         <button name="action" value="show-shutdown">Shutdown</button>
       </form>
       <p id="live-status" role="status">Checking recording and Twitch…</p>
-      <a href="/health">Diagnostics</a>
+      <div id="levels" aria-label="Input peaks"></div>
     {% else %}
       <label>Input device <select id="device"></select></label>
       <p id="device-status" role="status"></p>
-      <div id="levels" aria-label="Input peaks"></div>
       <form id="assignment" hidden>
         <label>Track <select id="track"></select></label>
         <label>Musician <select id="musician" required>

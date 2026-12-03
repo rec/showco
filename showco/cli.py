@@ -106,7 +106,9 @@ def run_web_ui(options: WebUiOptions) -> int:
                 'Could not save audio configuration warning: %s', error
             )
     if options.rehearsal_mode:
-        recs = rehearsal.RehearsalRecsClient()
+        recs = rehearsal.RehearsalRecsClient(
+            ERROR_LOG_PATH.parent / '.showco-rehearsal/musicians.json'
+        )
         streamo = rehearsal.RehearsalStreamoClient()
         streamo.action('stop')
         server = make_server(
@@ -129,6 +131,7 @@ def run_web_ui(options: WebUiOptions) -> int:
             ),
             recovery_restart=rehearsal.restart_service,
             soundcheck_disk_identity=lambda path: path,
+            waveforms=rehearsal.RehearsalWaveformBridge(),
         )
         print(f'showco rehearsal listening on http://{options.host}:{options.port}')
     else:

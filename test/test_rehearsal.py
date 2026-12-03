@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 import unittest
 
 from showco.runtime import rehearsal
@@ -68,7 +69,27 @@ class RehearsalTests(unittest.TestCase):
         self.assertEqual(status[0].name, 'X18')
         self.assertEqual(status[0].latency_ms, 4.2)
         self.assertEqual(status[1].name, 'Flow 8')
-        self.assertEqual(status[1].state, 'waiting')
+        self.assertEqual(status[1].state, 'connected')
+
+    def test_waveform_feed_reports_peaks_for_each_physical_input(self) -> None:
+        bridge = rehearsal.RehearsalWaveformBridge()
+        self.addCleanup(bridge.close)
+        bridge.start()
+        layouts, batches, changed = bridge.snapshot()
+        deadline = time.monotonic() + 2
+        while len(batches) < 2 and time.monotonic() < deadline:
+            bridge.wait_for_change(changed, max(0, deadline - time.monotonic()))
+            layouts, batches, changed = bridge.snapshot()
+
+        counts = {'X18': 18, 'Flow 8': 8}
+        self.assertEqual({v.source: len(v.tracks) for v in layouts}, counts)
+        self.assertEqual({b.source: len(b.tracks) for b in batches}, counts)
+        for batch in batches:
+            self.assertEqual(
+                [t.channels for t in batch.tracks],
+                [[i] for i in range(1, counts[batch.source] + 1)],
+            )
+            self.assertTrue(any(t.maximum[0][0] > 0 for t in batch.tracks))
 
 
 if __name__ == '__main__':

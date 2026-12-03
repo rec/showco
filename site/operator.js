@@ -4,9 +4,11 @@
   const stop = main?.querySelector('[value=show-stop]');
   const live = document.getElementById('live-status');
   const device = document.getElementById('device');
+  const levels = document.getElementById('levels');
   let state;
   let submission = 0;
   let renderPeople = () => {};
+  let renderMeters = () => {};
 
   function action(fields) {
     const request = ++submission;
@@ -36,14 +38,11 @@
 
   if (device) {
     const tracks = document.getElementById('track');
-    const levels = document.getElementById('levels');
     const status = document.getElementById('device-status');
     const assignment = document.getElementById('assignment');
     const musician = document.getElementById('musician');
     const instrument = document.getElementById('instrument');
     const stereo = assignment.querySelector('[value=stereo]');
-    const meters = new Map();
-    const generations = new Map();
     let deviceSignature = '';
     let layoutSignature = '';
     let knownDevices = {};
@@ -98,22 +97,6 @@
         tracks.value = previousTrack;
       }
       updateStereo();
-      meters.clear();
-      levels.replaceChildren();
-      for (let channel = 1; channel <= (selected?.channels || 0); channel++) {
-        const row = document.createElement('label');
-        row.className = 'level';
-        row.dataset.unavailable = '';
-        const meter = document.createElement('meter');
-        meter.min = -60;
-        meter.max = 0;
-        meter.value = -60;
-        const value = document.createElement('span');
-        value.textContent = '—';
-        row.append(String(channel), meter, value);
-        levels.append(row);
-        meters.set(channel, {row, meter, value, updated: 0});
-      }
     };
 
     device.addEventListener('change', renderPeople);
@@ -142,12 +125,59 @@
       });
     });
 
+  }
+
+  if (levels) {
+    const meters = new Map();
+    const generations = new Map();
+    let knownDevices = {};
+    let deviceSignature = '';
+
+    renderMeters = () => {
+      if (state) knownDevices = state.people_devices;
+      const signature = JSON.stringify([Boolean(state), knownDevices]);
+      if (signature === deviceSignature) return;
+      deviceSignature = signature;
+      meters.clear();
+      levels.replaceChildren();
+      for (const [name, device] of Object.entries(knownDevices)) {
+        const row = document.createElement('section');
+        row.className = 'device-row';
+        const heading = document.createElement('h2');
+        heading.textContent = name;
+        row.append(heading);
+        const channels = new Map();
+        const online = state && device?.online;
+        if (online) meters.set(device.name, channels);
+        if (!online) row.append('Offline');
+        const bars = document.createElement('div');
+        bars.className = 'device-meters';
+        for (let channel = 1; channel <= (device?.channels || 0); channel++) {
+          const label = document.createElement('label');
+          label.className = 'level';
+          const meter = document.createElement('meter');
+          meter.min = -60;
+          meter.max = 0;
+          meter.setAttribute('aria-label', `${name} input ${channel}`);
+          label.append(meter, String(channel));
+          bars.append(label);
+          const entry = {label, meter, updated: 0};
+          showPeak(entry, null);
+          channels.set(channel, entry);
+        }
+        row.append(bars);
+        levels.append(row);
+      }
+    };
+
     function showPeak(entry, peak) {
       const db = peak === null ? -60 : Math.max(-60, 20 * Math.log10(peak));
       entry.meter.value = db;
-      entry.value.textContent = peak === null ? '—' : `${Math.round(db)} dBFS`;
-      entry.row.toggleAttribute('data-unavailable', peak === null);
-      entry.row.toggleAttribute('data-full-scale', peak !== null && peak >= 1);
+      const value = peak === null ? 'Signal unavailable' : `${Math.round(db)} dBFS`;
+      entry.meter.title = value;
+      entry.meter.setAttribute('aria-valuetext', value);
+      entry.label.toggleAttribute('data-unavailable', peak === null);
+      entry.label.toggleAttribute('data-full-scale', peak !== null && peak >= 1);
     }
 
     const events = new EventSource('/waveforms');
@@ -157,15 +187,16 @@
     });
     events.addEventListener('waveform_resync', () => {
       generations.clear();
-      meters.forEach(entry => showPeak(entry, null));
+      meters.forEach(channels => channels.forEach(entry => showPeak(entry, null)));
     });
     events.addEventListener('waveform', event => {
       const batch = JSON.parse(event.data);
-      if (batch.source !== source || generations.get(source) !== batch.generation) return;
+      const channels = meters.get(batch.source);
+      if (!channels || generations.get(batch.source) !== batch.generation) return;
       const now = performance.now();
       for (const track of batch.tracks) {
         track.channels.forEach((channel, index) => {
-          const entry = meters.get(channel);
+          const entry = channels.get(channel);
           if (!entry) return;
           let peak = null;
           for (let bucket = 0; bucket < batch.present.length; bucket++) {
@@ -180,9 +211,9 @@
       }
     });
     setInterval(() => {
-      meters.forEach(entry => {
+      meters.forEach(channels => channels.forEach(entry => {
         if (performance.now() - entry.updated > 750) showPeak(entry, null);
-      });
+      }));
     }, 250);
   }
 
@@ -216,6 +247,7 @@
     }).finally(() => {
       setTimeout(poll, 500);
       renderPeople();
+      renderMeters();
     });
   }
   poll();

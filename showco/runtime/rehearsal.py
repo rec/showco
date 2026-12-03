@@ -6,7 +6,15 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
+from pydantic import TypeAdapter
+from reccy.configuration import settings
 from reccy.entities import Musician
+from recs.base.waveform import (
+    WaveformBatchData,
+    WaveformLayoutData,
+    WaveformTrackData,
+    WaveformTrackLayout,
+)
 
 from ..streamo.client import StreamoClient
 from ..x18.music import MusicPlayer, MusicPlayerStatus, X18MusicRouting
@@ -16,10 +24,14 @@ from .mixer import MixersMonitor
 from .recs import RecsClient
 from .recs_channels import stereo_tracks, track_name
 from .system import SystemMonitor
+from .waveforms import WaveformBridge
+
+REHEARSAL_INPUTS = {'X18': 18, 'Flow 8': 8}
+MUSICIANS = TypeAdapter(dict[str, Musician])
 
 
 class RehearsalRecsClient(RecsClient):
-    def __init__(self) -> None:
+    def __init__(self, musicians_path: Path | None = None) -> None:
         super().__init__()
         self.started_at = time.time()
         self.recording_since: float | None = self.started_at
@@ -30,6 +42,14 @@ class RehearsalRecsClient(RecsClient):
         self.rehearsal_tracks = [[channel] for channel in range(1, 19)]
         self.rehearsal_track_names: dict[str, dict[str, int]] = {}
         self.rehearsal_musicians: dict[str, Musician] = {}
+        self.musicians_path = musicians_path
+        if musicians_path is not None:
+            try:
+                self.rehearsal_musicians = MUSICIANS.validate_python(
+                    settings.read(musicians_path)
+                )
+            except FileNotFoundError:
+                pass
         self.rehearsal_attributes: dict[str, object] = {
             'recording.longest_file_time': 0.0,
             'recording.record_everything': False,
@@ -59,7 +79,10 @@ class RehearsalRecsClient(RecsClient):
             recorded_seconds=recorded,
             file_size=recorded * 9_000_000,
             file_count=18,
-            devices=[models.AudioDevice(name='X18', channels=18, online=True)],
+            devices=[
+                models.AudioDevice(name=n, channels=c, online=True)
+                for n, c in REHEARSAL_INPUTS.items()
+            ],
             playback=playback,
             channels=[
                 c.model_copy(
@@ -164,7 +187,13 @@ class RehearsalRecsClient(RecsClient):
             public_keys=public_keys,
             links=links,
         )
-        self.rehearsal_musicians[name] = musician
+        updated = self.rehearsal_musicians | {name: musician}
+        if self.musicians_path is not None:
+            settings.write_text_atomically(
+                self.musicians_path,
+                MUSICIANS.dump_json(updated, indent=2).decode() + '\n',
+            )
+        self.rehearsal_musicians = updated
         return models.ActionResult(
             ok=True, message=f'rehearsal recs saved musician {name}'
         )
@@ -430,6 +459,56 @@ class RehearsalSystemMonitor(SystemMonitor):
         )
 
 
+class RehearsalWaveformBridge(WaveformBridge):
+    def close(self) -> None:
+        self._stop()
+
+    def _run(self) -> None:
+        sample_rate = 48_000
+        bucket_frames = 4_800
+        for source, count in REHEARSAL_INPUTS.items():
+            self._layout(
+                WaveformLayoutData(
+                    source=source,
+                    generation=1,
+                    sample_rate=sample_rate,
+                    bucket_frames=bucket_frames,
+                    tracks=[
+                        WaveformTrackLayout(channels=[c]) for c in range(1, count + 1)
+                    ],
+                )
+            )
+        started = time.monotonic()
+        sequence = 0
+        while not self.stopped.is_set():
+            elapsed = time.monotonic() - started
+            for source, count in REHEARSAL_INPUTS.items():
+                offset = 0 if source == 'X18' else REHEARSAL_INPUTS['X18']
+                tracks = []
+                for channel in range(1, count + 1):
+                    peak = channel_signal(offset + channel - 1, elapsed)
+                    tracks.append(
+                        WaveformTrackData(
+                            channels=[channel], minimum=[[-peak]], maximum=[[peak]]
+                        )
+                    )
+                self._batch(
+                    WaveformBatchData(
+                        source=source,
+                        generation=1,
+                        sequence=sequence,
+                        sample_rate=sample_rate,
+                        bucket_frames=bucket_frames,
+                        start_frame=sequence * bucket_frames,
+                        start_timestamp=time.time(),
+                        present=[True],
+                        tracks=tracks,
+                    )
+                )
+            sequence += 1
+            self.stopped.wait(bucket_frames / sample_rate)
+
+
 class RehearsalMixersMonitor(MixersMonitor):
     def __init__(self) -> None:
         super().__init__([])
@@ -439,7 +518,7 @@ class RehearsalMixersMonitor(MixersMonitor):
     ) -> list[models.MixerStatus]:
         return [
             models.MixerStatus(name='X18', state='connected', latency_ms=4.2),
-            models.MixerStatus(name='Flow 8', state='waiting'),
+            models.MixerStatus(name='Flow 8', state='connected'),
         ]
 
 

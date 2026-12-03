@@ -18,14 +18,13 @@ The target runs a standard-library `ThreadingHTTPServer`. Its pages are:
 - **Recovery**: diagnostics, confirmed service restarts, and separate recovery verification.
 - **Channels**: recording state, track names, stereo grouping, and live
   waveforms reported by recs.
-- **Health**: service state, CPU, memory, recording-disk use, temperature,
-  mixers, MIDI, OSC recorders, and recent recs errors.
 - **Attributes**: mutable recs configuration.
 - **Musicians**: add and edit recs musician identities, aliases, public keys, and contacts.
 - **Actions**: recs, lyte, and optional streamO commands with recent results.
 - **Errors**: recs errors from the current showCo run.
 
-The root URL is the Channels page. `GET /status` provides the current JSON
+The root URL opens Main, with one row of vertical input peak meters per device.
+`GET /status` provides the current JSON
 status snapshot, and `GET /waveforms` provides the waveform event stream.
 
 Every page shows the persistent performance lock and active-fault banner. The target
@@ -77,7 +76,8 @@ development machine, run `uv run showco run --rehearsal` and open
 <http://127.0.0.1:17352/main>. Use **Start show**, **Stop show**, and **Shutdown**
 with simulated recording, streaming, lighting, mixer controls, and incidental
 music. Closing credits run for six seconds, including a two-second black
-interval. Rehearsal state resets when you restart the server.
+interval. Rehearsal musicians are saved in `.showco-rehearsal/musicians.json`
+in the checkout and survive a server restart.
 
 ## Documentation
 

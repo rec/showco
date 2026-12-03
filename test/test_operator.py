@@ -15,6 +15,22 @@ def test_main_keeps_actions_available_without_status() -> None:
     assert 'Shutdown</button>' in html
     assert 'disabled' not in html.split('<form', 1)[1]
     assert 'Acknowledge' not in html
+    assert 'Diagnostics' not in html
+    assert 'id="levels"' in html
+    assert 'id="device"' not in html
+
+
+def test_people_lists_rehearsal_musicians_after_restart(tmp_path: Path) -> None:
+    path = tmp_path / 'musicians.json'
+    recs = rehearsal.RehearsalRecsClient(path)
+    assert recs.add_musician('sara', [], None, [], []).ok
+    assert recs.edit_musician('sara', ['S.'], None, []).ok
+
+    restored = rehearsal.RehearsalRecsClient(path)
+    assert restored.musicians()['sara'].other_names == ['S.']
+    html = views.operator_page(True, restored.musicians()).split('<script>', 1)[0]
+    assert '<option>sara</option>' in html
+    assert 'id="levels"' not in html
 
 
 def test_shutdown_reports_recording_stopped_after_recs_confirms() -> None:

@@ -112,10 +112,7 @@ function updateShowControls(status) {
     }
     list.append(item);
   }
-  const link = document.createElement('a');
-  link.href = '/health';
-  link.textContent = 'Inspect health and history';
-  banner.append(list, link);
+  banner.append(list);
 }
 
 const lockForm = document.getElementById('performance-lock-form');

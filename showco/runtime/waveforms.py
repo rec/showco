@@ -64,6 +64,9 @@ class WaveformBridge:
             self.control.call('unsubscribe_waveforms', timeout=WAVEFORM_CLOSE_SECONDS)
         except (ConnectionError, OSError, TimeoutError, ValidationError, ValueError):
             pass
+        self._stop()
+
+    def _stop(self) -> None:
         self.stopped.set()
         self.reconnect.set()
         with self.condition:

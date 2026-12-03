@@ -75,8 +75,9 @@ operation = "save_track_names"
         with running_rehearsal_server(recs, streamo) as url:
             channels = read_url(f'{url}/channels')
             self.assertIn('Recording channels', channels)
-            health = read_url(f'{url}/health')
-            self.assertIn('Streaming', health)
+            with self.assertRaises(request.HTTPError) as removed:
+                read_url(f'{url}/health')
+            self.assertEqual(removed.exception.code, 404)
 
             status = read_json(f'{url}/status')
             self.assertEqual(status['recs']['service']['state'], 'connected')
