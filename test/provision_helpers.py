@@ -19,7 +19,7 @@ def values(**overrides: object) -> dict[str, object]:
         'mixers': [
             {
                 'name': 'X18',
-                'audio_device_names': ['X18', 'XR18'],
+                'audio_device_names': ['X18'],
                 'port': 10024,
                 'ip_address': 18,
                 'probe': {'protocol': 'udp'},

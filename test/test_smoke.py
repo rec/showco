@@ -107,7 +107,7 @@ operation = "save_track_names"
                 f'{url}/actions',
                 {
                     'action': 'recs-track-name',
-                    'device': 'X18/XR18',
+                    'device': 'X18',
                     'channel': '1',
                     'track_name': 'Lead Vocal',
                     'expected_name': '1',

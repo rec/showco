@@ -829,7 +829,7 @@ class ServerTests(unittest.TestCase):
         result = app.run_action(
             {
                 'action': 'recs-track-name',
-                'device': 'X18/XR18',
+                'device': 'X18',
                 'channel': '1',
                 'track_name': 'Lead Vocal',
                 'expected_name': '1',
@@ -837,7 +837,7 @@ class ServerTests(unittest.TestCase):
         )
 
         self.assertTrue(result.ok)
-        self.assertEqual(recs.rehearsal_track_names, {'X18/XR18': {'Lead Vocal': 1}})
+        self.assertEqual(recs.rehearsal_track_names, {'X18': {'Lead Vocal': 1}})
 
     def test_set_attr_action_uses_recs_client(self) -> None:
         recs = rehearsal.RehearsalRecsClient()
@@ -869,7 +869,7 @@ class ServerTests(unittest.TestCase):
         )
 
         result = app.run_action(
-            {'action': 'recs-set-stereo', 'device': 'X18/XR18', 'channels': '1'}
+            {'action': 'recs-set-stereo', 'device': 'X18', 'channels': '1'}
         )
 
         self.assertTrue(result.ok)

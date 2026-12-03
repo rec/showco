@@ -474,7 +474,7 @@ def test_find_audio_device_uses_alsa_hardware_address() -> None:
         {**audio_device(), 'name': 'Other'},
     ]
 
-    assert cable_test.find_audio_device(devices, ['X18', 'XR18'], 1) == (
+    assert cable_test.find_audio_device(devices, ['X18'], 1) == (
         'hw:2,0',
         48_000,
     )
@@ -484,7 +484,7 @@ def test_find_audio_device_reports_missing_requested_channels() -> None:
     devices = [{**audio_device(), 'max_output_channels': 2}]
 
     with pytest.raises(ValueError, match='at least 3 output'):
-        cable_test.find_audio_device(devices, ['X18', 'XR18'], 3)
+        cable_test.find_audio_device(devices, ['X18'], 3)
 
 
 def test_s24le_round_trip() -> None:
@@ -498,7 +498,7 @@ def test_s24le_round_trip() -> None:
 def mixer() -> MixerSpec:
     return MixerSpec(
         name='X18',
-        audio_device_names=['X18', 'XR18'],
+        audio_device_names=['X18'],
         ip_address='10.0.0.18',
         port=10_024,
         osc=MixerOscSpec(

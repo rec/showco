@@ -961,7 +961,7 @@ class ProvisionTests(unittest.TestCase):
 
         self.assertTrue(all(value.error == '' for value in result))
         self.assertEqual(result[0].name, 'X18 USB audio')
-        self.assertEqual(result[0].note, 'X18/XR18 not detected')
+        self.assertEqual(result[0].note, 'X18 not detected')
 
     def test_midi_detection_uses_installed_python_and_reports_probe_failures(
         self,
@@ -995,13 +995,15 @@ class ProvisionTests(unittest.TestCase):
             'reccy.runtime.subprocess.run',
             return_value=subprocess.CompletedProcess(['ssh'], 0, '', ''),
         ) as run:
-            result = verify.verify_mixer_audio_inputs(config, 'X18', ['X18', 'XR18'])
+            result = verify.verify_mixer_audio_inputs(
+                config, 'Mixer', ['Primary', 'Alternate']
+            )
 
         self.assertIn(
-            'arecord -l | grep -Fi -e X18 -e XR18 >/dev/null',
+            'arecord -l | grep -Fi -e Primary -e Alternate >/dev/null',
             run.call_args.args[0],
         )
-        self.assertEqual(result.name, 'X18 USB audio')
+        self.assertEqual(result.name, 'Mixer USB audio')
 
     def test_report_verification_results_exits_with_errors(self) -> None:
         with self.assertRaises(SystemExit):
@@ -1015,7 +1017,7 @@ class ProvisionTests(unittest.TestCase):
                 verify.VerificationResult(
                     name='X18 USB device',
                     error='',
-                    note='X18/XR18 not detected',
+                    note='X18 not detected',
                 )
             ]
         )

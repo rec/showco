@@ -516,7 +516,7 @@ storage_hotplug_rules /dev/stdin
         osc = script.osc_nodes_toml(mixers)
 
         self.assertEqual(
-            script.unique_selectors(['X18', 'XR18', 'X18']), ['X18', 'XR18']
+            script.unique_selectors(['X18', 'FLOW 8', 'X18']), ['X18', 'FLOW 8']
         )
         self.assertEqual(len(tomllib.loads(rendered)['mixers']), 2)
         self.assertIn("subscription_path = '/xremote'", rendered)

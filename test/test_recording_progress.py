@@ -174,7 +174,7 @@ def test_show_accounts_for_quiet_inputs_before_they_save_audio() -> None:
 def test_fresh_mixer_capture_takes_precedence_over_missing_device_scan() -> None:
     monitor = recording_progress.InputMonitor(
         mixer_specs=[
-            MixerSpec(name='X18', audio_device_names=['X18', 'XR18']),
+            MixerSpec(name='X18', audio_device_names=['X18']),
             MixerSpec(name='Flow 8', audio_device_names=['FLOW 8']),
         ]
     )
@@ -191,7 +191,7 @@ def test_fresh_mixer_capture_takes_precedence_over_missing_device_scan() -> None
                     }
                 ),
             ],
-            'missing_audio_inputs': ['X18', 'XR18', 'FLOW 8', 'Other input'],
+            'missing_audio_inputs': ['X18', 'FLOW 8', 'Other input'],
         }
     )
 
@@ -200,12 +200,16 @@ def test_fresh_mixer_capture_takes_precedence_over_missing_device_scan() -> None
 
 def test_reports_one_missing_mixer_only_when_all_its_names_are_missing() -> None:
     monitor = recording_progress.InputMonitor(
-        mixer_specs=[MixerSpec(name='Mixer', audio_device_names=['X18', 'XR18'])]
+        mixer_specs=[
+            MixerSpec(name='Mixer', audio_device_names=['Primary', 'Alternate'])
+        ]
     )
-    status = recs(1).model_copy(update={'missing_audio_inputs': ['X18']})
+    status = recs(1).model_copy(update={'missing_audio_inputs': ['Primary']})
 
     assert monitor.observe(status) == []
-    missing = status.model_copy(update={'missing_audio_inputs': ['X18', 'XR18']})
+    missing = status.model_copy(
+        update={'missing_audio_inputs': ['Primary', 'Alternate']}
+    )
     assert monitor.observe(missing) == [
         models.InputRecording(
             name='Mixer', message='Configured input unavailable', fault=True

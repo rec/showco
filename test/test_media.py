@@ -122,10 +122,10 @@ def test_forwarding_resolves_exact_source_and_rejects_ambiguity() -> None:
                 'devices': [{'name': n} for n in names]
             }
             if expected:
-                assert media.forwarded_audio_source(['X18', 'XR18']) == expected
+                assert media.forwarded_audio_source(['X18']) == expected
             else:
                 with pytest.raises(ValueError, match='Ambiguous'):
-                    media.forwarded_audio_source(['X18', 'XR18'])
+                    media.forwarded_audio_source(['X18'])
 
 
 def test_missing_forwarding_source_fails_without_opening_hardware() -> None:
@@ -141,7 +141,8 @@ def test_missing_forwarding_source_fails_without_opening_hardware() -> None:
 def test_provisioning_enables_forwarding_for_streaming_x18() -> None:
     configuration = make_config(values(stream={'enabled': True}))
     args = media.streamo_arguments(configuration)
-    assert args[-4:] == ['--recs-device', 'X18', '--recs-device', 'XR18']
+    assert args.count('--recs-device') == 1
+    assert args[-2:] == ['--recs-device', 'X18']
     assert 'RECS_FORWARD_AUDIO=true' in script.remote_command(
         configuration, '/tmp/provision.sh'
     )

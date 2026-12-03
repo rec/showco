@@ -298,7 +298,7 @@ def rehearsal_channels(
             models.ChannelLevel(
                 name='-'.join(str(channel) for channel in track),
                 state=channel_state(signal),
-                device='X18/XR18',
+                device='X18',
                 channels=track,
                 signal=signal,
                 on=True,
