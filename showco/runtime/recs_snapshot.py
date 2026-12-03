@@ -26,6 +26,7 @@ class SnapshotStatus(BaseModel, frozen=True):
     session_directory: str | None = None
     instance_token: str | None = None
     rows: list[dict[str, object]] = Field(default_factory=list)
+    devices: list[models.AudioDevice] = Field(default_factory=list)
     missing_audio_inputs: list[str] = Field(default_factory=list)
     errors: list[models.ErrorRecord] = Field(default_factory=list)
     disk: models.RecordingDiskStatus | None = None
@@ -123,6 +124,13 @@ def snapshot_status(value: object) -> SnapshotStatus | str:
     missing = value.get('missing_audio_inputs', [])
     if not isinstance(missing, list) or not all(isinstance(s, str) for s in missing):
         return 'recs status snapshot has invalid missing audio inputs'
+    devices = value.get('devices', [])
+    if not isinstance(devices, list):
+        return 'recs status snapshot has invalid devices'
+    try:
+        audio_devices = [models.AudioDevice.model_validate(v) for v in devices]
+    except ValidationError:
+        return 'recs status snapshot has invalid devices'
     return SnapshotStatus(
         service_state='connected',
         has_snapshot=True,
@@ -131,6 +139,7 @@ def snapshot_status(value: object) -> SnapshotStatus | str:
         session_directory=session if isinstance(session, str) else None,
         instance_token=token if isinstance(token, str) else None,
         rows=rows,
+        devices=audio_devices,
         missing_audio_inputs=missing,
         errors=errors,
         disk=disk,

@@ -12,43 +12,27 @@ From the development machine, `showco panel` opens it through SSH without
 switching Wi-Fi. Leave the command running; Ctrl-C closes the tunnel. Use
 `showco panel --port 17353` if the local port is occupied.
 
-| Page | Purpose |
-| --- | --- |
-| Show | Default page: input recording evidence, faults, Twitch and End show. |
-| Performance | Song cues, markers, pause/resume, capacity, pinned inputs and dimming. |
-| Channels / Health | Levels, waveforms, track names, storage and service health. |
-| Soundcheck / Playback | Verify recording and listen to the saved sample. |
-| Set list / Lighting cues | Prepare songs and manual lighting cues. |
-| Recovery | Diagnostics and confirmed restarts of failed recs or lyte services. |
-| Actions / Attributes / Musicians | Show modes, service actions and recorder settings. |
-| Errors | Recent recs errors. |
+Open **Main** for the three show controls. recs starts recording at boot and
+the show controls keep the current session running until shutdown.
 
-Service readiness does not prove recording. Check the intended destination and
-every required input on Show. Silence filtering can legitimately pause file
-growth; capture loss and stalled requested writes are separate faults.
+- **Start show** adds a recs marker and starts Twitch. If the publisher drops,
+  showCo tries again immediately, then waits 200 ms, 1 second, and 2 seconds
+  between attempts. Press **Reconnecting** to request an immediate retry
+  with a 200 ms connection deadline.
+- **Stop show** adds an end marker, cancels retries, runs the stream closing
+  sequence, and fades in exit music when configured. Recording continues
+  through the closing sequence and exit music.
+- **Shutdown** cancels retries, stops Twitch, and requests Pi poweroff. Wait
+  for poweroff before unplugging the Pi.
 
-Enable **Performance lock** before performing. It blocks configuration, tests,
-new sessions, show transitions, shutdown and service restarts. Manual cues,
-markers, pause/resume and Stop Twitch remain available. Unlock explicitly before
-changing protected controls. Lock state survives a panel restart.
+Open **People** to assign a saved or new musician and instrument to a track
+and to join or split stereo pairs. Each physical channel has its own peak
+meter. A device you have seen before shows its last known layout while offline.
 
-- **Setup** stops broadcasting, pauses recs and plays setup music.
-- **Record** fades music out, mutes its returns and starts a new recs session.
-  Repeating Record preserves an active session or resumes it if paused.
-- **Start Twitch** is a separate request and leaves recs running. Provisioning
-  and streamO updates leave the publisher stopped; it stays off at boot.
-  After a failure, showCo keeps retrying after checking storage, clock
-  synchronization and fresh recorder audio. The delay between recovery checks
-  grows from 5 to 10 to 15 seconds and stays there. A confirmed live broadcast
-  resets the backoff. Stop Twitch and End show cancel recovery. Restarting
-  showCo clears recovery authorization.
-- **End show** runs streamO closing credits while recording continues. During
-  final black it fades the room master down; after broadcasting stops it pauses
-  recs, isolates instruments from LR and fades in teardown music. If Twitch is
-  already stopped, teardown starts without credits.
-- **Resume show**, on Actions, stops the closing observer, restores the room mix
-  and starts a new recording session. Check recording, then start Twitch separately.
-- **Stop and shut down** attempts music cleanup and requests Pi poweroff.
+**Diagnostics** opens the health and maintenance pages. Use it to verify the
+recording destination and check recording evidence for each input. Silence
+filtering can pause file growth. Performance Lock applies to protected
+maintenance actions. The three Main controls remain available during a show.
 
 For failed closing credits, inspect the stream and recorder before recovering.
 Abandoning closing restarts recording; manually finishing teardown requires

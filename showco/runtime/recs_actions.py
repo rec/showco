@@ -13,6 +13,18 @@ def run(recs: RecsClient, action: str, form: dict[str, str]) -> models.ActionRes
         return recs.calibrate()
     if action in {'recs-musician-add', 'recs-musician-edit'}:
         return _save_musician(recs, action, form)
+    if action == 'recs-musician-assign':
+        channels = _channel_numbers(form.get('channels', ''))
+        if len(channels) not in {1, 2}:
+            return models.ActionResult(
+                ok=False, message='Choose a mono track or stereo pair'
+            )
+        return recs.assign_musician(
+            form.get('source', ''),
+            channels,
+            form.get('name', ''),
+            form.get('instrument', ''),
+        )
     if action == 'recs-track-name':
         return recs.set_track_name(
             form.get('device', ''),

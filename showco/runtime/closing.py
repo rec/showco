@@ -340,9 +340,6 @@ class ClosingController:
             return models.ActionResult(ok=False, message='No closing operation exists')
         self._save(record.model_copy(update={'phase': 'finalizing'}))
         self.routing.fade_main(0.0, 0)
-        paused = self.recs.pause_recording()
-        if isinstance(paused, models.ActionResult) and not paused.ok:
-            raise ValueError(paused.message)
         result = self.recs.action('stop_playback')
         if not result.ok:
             raise ValueError(result.message)
@@ -361,9 +358,9 @@ class ClosingController:
         self._publish(error=None)
         return models.ActionResult(
             ok=True,
-            message='Broadcast stopped; recs paused; teardown music is playing'
+            message='Broadcast stopped; teardown music is playing'
             if self.teardown_audio
-            else 'Broadcast stopped; recs paused; no teardown audio configured',
+            else 'Broadcast stopped; no teardown audio configured',
         )
 
     def _fail(self, message: str) -> None:

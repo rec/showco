@@ -38,6 +38,7 @@ class RehearsalRecsClient(RecsClient):
             recorded_seconds=max(0.0, elapsed - 0.2),
             file_size=elapsed * 9_000_000,
             file_count=18,
+            devices=[models.AudioDevice(name='X18', channels=18, online=True)],
             channels=[
                 c.model_copy(
                     update={
@@ -70,6 +71,26 @@ class RehearsalRecsClient(RecsClient):
 
     def musicians(self) -> dict[str, Musician]:
         return dict(self.rehearsal_musicians)
+
+    def assign_musician(
+        self, source: str, channels: list[int], name: str, instrument: str
+    ) -> models.ActionResult:
+        if name not in self.rehearsal_musicians:
+            return models.ActionResult(ok=False, message=f'Unknown musician: {name}')
+        track = next(
+            (
+                c
+                for c in self.status().channels
+                if c.device == source and c.channels == channels
+            ),
+            None,
+        )
+        if track is None:
+            return models.ActionResult(
+                ok=False, message='Choose a mono track or stereo pair'
+            )
+        label = f'{name} · {instrument}' if instrument else name
+        return self.set_track_name(source, str(channels[0]), label, track.name)
 
     def add_musician(
         self,
@@ -299,6 +320,7 @@ def rehearsal_channels(
                 name='-'.join(str(channel) for channel in track),
                 state=channel_state(signal),
                 device='X18',
+                source_key='X18',
                 channels=track,
                 signal=signal,
                 on=True,

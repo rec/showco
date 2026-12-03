@@ -100,6 +100,16 @@ class ShowcoHandler(BaseHTTPRequestHandler):
             download_diagnostics(self)
             return
         document = gui_schema.current_gui()
+        if self.path in {'/main', '/people'} or (
+            self.path in {'/', '/show'} and document.default_page == 'show'
+        ):
+            people = self.path == '/people'
+            self._html(
+                views.operator_page(
+                    people, self.app.recs.musicians() if people else None
+                )
+            )
+            return
         default_path = f'/{document.page(document.default_page).name}'
         path = default_path if self.path == '/' else self.path
         page = document.page_at(path)
@@ -196,7 +206,7 @@ class ShowcoHandler(BaseHTTPRequestHandler):
             cast(ShowcoServer, self.server).request_slots.release()
 
     def _do_post(self) -> None:
-        if self.path not in {'/actions', '/musicians'}:
+        if self.path not in {'/actions', '/main', '/musicians'}:
             self.send_error(404)
             return
         if self.headers.get('Sec-Fetch-Site') == 'cross-site':
@@ -348,6 +358,8 @@ class ShowcoServer(ThreadingHTTPServer):
             self.connection_slots.release()
 
     def server_close(self) -> None:
+        self.app.twitch.cancel()
+        self.app.show_stream_wakeup.set()
         try:
             if self.performance is not None:
                 self.performance.close()
@@ -381,6 +393,7 @@ def make_server(
     teardown: list[Path] | None = None,
     external_wifi: ExternalWifi | None = None,
     streamo_stop: Callable[[], models.ActionResult] | None = None,
+    poweroff: Callable[[], None] = music.poweroff_pi,
 ) -> ThreadingHTTPServer:
     handler = type('ConfiguredShowcoHandler', (ShowcoHandler,), {})
     recs_client = recs or RecsClient()
@@ -437,6 +450,7 @@ def make_server(
         if performance_enabled and streamo_enabled
         else None,
         mixer_specs=mixer_specs or (),
+        poweroff=poweroff,
     )
     handler.app = app
     server = ShowcoServer((host, port), handler)

@@ -1,8 +1,82 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
+from pathlib import Path
+
+from pydantic import BaseModel, Field, PositiveInt
+from reccy.configuration import settings
+from reccy.runtime import logging
 
 from . import models, recs_snapshot
+from .mixer import MixerSpec
+
+LOGGER = logging.get_logger(__name__)
+
+
+class DeviceChannelCounts(BaseModel, frozen=True):
+    channels: dict[str, PositiveInt] = Field(default_factory=dict)
+
+
+class DeviceInventory:
+    def __init__(self, mixers: Sequence[MixerSpec], path: Path | None) -> None:
+        self.mixers = {
+            m.name: m.audio_device_names for m in mixers if m.audio_device_names
+        }
+        self.path = path
+        self.saved = DeviceChannelCounts()
+        if path is not None:
+            try:
+                self.saved = DeviceChannelCounts.model_validate_json(path.read_text())
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError) as error:
+                LOGGER.warning('Cannot read device channel counts: %s', error)
+
+    def devices(
+        self, status: models.RecsStatus
+    ) -> dict[str, models.AudioDevice | None]:
+        live = {
+            d.name: d
+            for d in status.devices
+            if d.online and status.service.state == 'connected'
+        }
+        expected = self.mixers or {
+            n: [n]
+            for n in dict.fromkeys(
+                [*self.saved.channels, *status.missing_audio_inputs, *live]
+            )
+        }
+        devices: dict[str, models.AudioDevice | None] = {}
+        for name, selectors in expected.items():
+            matches = [
+                d
+                for n, d in live.items()
+                if any(
+                    n.startswith(s) or (d.display_name or '').startswith(s)
+                    for s in selectors
+                )
+            ]
+            count = self.saved.channels.get(name)
+            devices[name] = (
+                matches[0]
+                if len(matches) == 1
+                else models.AudioDevice(name=name, channels=count, online=False)
+                if count is not None
+                else None
+            )
+        return devices
+
+    def remember(self, devices: dict[str, models.AudioDevice | None]) -> None:
+        counts = self.saved.channels | {
+            n: d.channels for n, d in devices.items() if d is not None and d.online
+        }
+        if counts == self.saved.channels:
+            return
+        saved = DeviceChannelCounts(channels=counts)
+        if self.path is not None:
+            settings.write_json_model(self.path, saved)
+        self.saved = saved
 
 
 def track_channel(
@@ -100,7 +174,9 @@ def stereo_tracks(
     channels: list[models.ChannelLevel], device: str, selected: list[int]
 ) -> list[list[int]] | models.ActionResult:
     source_tracks = [
-        channel.channels for channel in channels if channel.device == device
+        channel.channels
+        for channel in channels
+        if device in {channel.device, channel.source_key}
     ]
     if selected not in source_tracks:
         return models.ActionResult(

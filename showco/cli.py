@@ -114,6 +114,7 @@ def run_web_ui(options: WebUiOptions) -> int:
             mixers=rehearsal.RehearsalMixersMonitor(),
             streamo_restart=streamo.restart,
             streamo_stop=lambda: streamo.action('stop'),
+            poweroff=lambda: None,
             lyte=rehearsal.RehearsalLyteClient(),
             streamo_enabled=True,
             setup=options.setup or options.audio,

@@ -50,7 +50,12 @@ class TwitchRecovery:
         self.permit_file: BinaryIO | None = None
 
     def authorize(
-        self, run: BroadcastRun, generation: int, config_sha256: str | None
+        self,
+        run: BroadcastRun,
+        generation: int,
+        config_sha256: str | None,
+        *,
+        startup_timeout: float | None = None,
     ) -> bool:
         with self.lock:
             if generation != self.generation or self.stop_lock.locked():
@@ -65,6 +70,7 @@ class TwitchRecovery:
                     permit = LaunchPermit(
                         config_sha256=config_sha256 or '',
                         expires_at=time.monotonic() + LAUNCH_WINDOW_SECONDS,
+                        startup_timeout=startup_timeout,
                     )
                     settings.write_json_model(self.path, permit, sync=False)
                     file = self.path.open('rb')

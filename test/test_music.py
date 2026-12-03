@@ -215,13 +215,13 @@ def test_stream_does_not_start_when_usb_routing_is_unconfirmed() -> None:
     player.stop.assert_not_called()
 
 
-def test_teardown_pauses_recording_stops_playback_and_starts_music() -> None:
+def test_teardown_keeps_recording_stops_playback_and_starts_music() -> None:
     value, recs, player, routing = controller()
 
     result_value = value.teardown()
 
     assert result_value.ok
-    recs.pause_recording.assert_called_once_with()
+    recs.pause_recording.assert_not_called()
     assert recs.action.call_args_list == [mock.call('stop_playback')]
     player.start.assert_called_once_with([Path('/music/teardown')], 2.0)
     routing.enable.assert_called_once_with()
@@ -261,7 +261,7 @@ def test_teardown_with_twitch_already_stopped_starts_music_without_credits() -> 
 
     stream.start_closing.assert_not_called()
     stream.action.assert_not_called()
-    recs.pause_recording.assert_called_once_with()
+    recs.pause_recording.assert_not_called()
     player.start.assert_called_once_with([Path('/music/teardown')], 2.0)
     routing.enable.assert_called_once_with()
     assert value.status().mode == 'teardown'
@@ -345,7 +345,7 @@ def test_end_show_skips_credits_when_failed_publisher_is_confirmed_off() -> None
     assert value.teardown().ok
     stream.start_closing.assert_not_called()
     stream.action.assert_not_called()
-    recs.pause_recording.assert_called_once()
+    recs.pause_recording.assert_not_called()
 
 
 def test_restart_from_teardown_resumes_recording_and_stops_music() -> None:
@@ -469,7 +469,7 @@ def test_restart_does_not_start_twitch_when_recording_cannot_resume() -> None:
 
 
 @pytest.mark.parametrize('with_audio', [True, False])
-def test_credits_keep_recs_running_until_broadcast_completes(
+def test_credits_keep_recs_running_through_teardown(
     tmp_path: Path, with_audio: bool
 ) -> None:
     streamo = mock.Mock()
@@ -514,7 +514,7 @@ def test_credits_keep_recs_running_until_broadcast_completes(
     while value.status().mode != 'teardown' and time.monotonic() < deadline:
         time.sleep(0.01)
     assert value.status().mode == 'teardown'
-    recs.pause_recording.assert_called_once()
+    recs.pause_recording.assert_not_called()
     if with_audio:
         player.start.assert_called_once_with([Path('/music/teardown')], 0)
         routing.fade_main.assert_any_call(0.7, 2.0)
@@ -790,7 +790,6 @@ def test_restart_after_broadcast_stops_finishes_teardown_in_order(
         assert value.status().mode == 'teardown'
         assert calls.mock_calls == [
             mock.call.fade_main(0.0, 0),
-            mock.call.pause_recording(),
             mock.call.start([Path('/music/teardown')], 0),
             mock.call.fade_main(0.7, 2.0),
         ]
@@ -1383,7 +1382,7 @@ def test_unconfigured_segment_stays_silent(phase: str) -> None:
     outcome = value.setup() if phase == 'setup' else value.teardown()
 
     assert outcome.ok
-    recs.pause_recording.assert_called_once()
+    assert recs.pause_recording.called == (phase == 'setup')
     player.start.assert_not_called()
     routing.enable.assert_not_called()
     routing.disable.assert_called_once()
@@ -1558,7 +1557,7 @@ def test_closing_fault_is_reported_when_failure_record_cannot_be_saved(
     assert value.closing.status().record is not None
     assert value.closing.status().record.phase == 'failed'
     assert value.closing.status().record.error == status.error
-    assert recs.pause_recording.called == finalizing
+    recs.pause_recording.assert_not_called()
     value.close()
 
 
@@ -1567,10 +1566,11 @@ def test_shutdown_waits_for_finalization_before_muting_returns() -> None:
     release = threading.Event()
     closed = threading.Event()
 
-    def pause() -> bool:
+    def stop_playback(command: str) -> models.ActionResult:
+        assert command == 'stop_playback'
         paused.set()
         assert release.wait(timeout=15)
-        return True
+        return models.ActionResult(ok=True, message='Playback stopped')
 
     stream = mock.Mock()
     stream.status.return_value = models.StreamoStatus(
@@ -1582,7 +1582,7 @@ def test_shutdown_waits_for_finalization_before_muting_returns() -> None:
         value.close()
         closed.set()
 
-    recs.pause_recording.side_effect = pause
+    recs.action.side_effect = stop_playback
     routing.capture_room.return_value = x18_music.RoomScene(
         master_fader=0.7, input_lr=[1] * 18
     )
@@ -1722,7 +1722,7 @@ def test_manual_finish_preserves_remote_result_and_clears_local_fault(
         == 'teardown'
     )
     stream.start_closing.assert_not_called()
-    recs.pause_recording.assert_called_once()
+    recs.pause_recording.assert_not_called()
     value.close()
     restored, _, _, _ = controller(path=path, streamo=stream)
     assert restored.status().mode == 'teardown'

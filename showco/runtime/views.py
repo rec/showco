@@ -24,6 +24,18 @@ def site_file(name: str) -> str:
     return (SITE_DIRECTORY / name).read_text()
 
 
+def operator_page(
+    people: bool, musicians: Mapping[str, object] | models.ActionResult | None
+) -> str:
+    return GUI_TEMPLATES.get_template('operator.html.j2').render(
+        tab='People' if people else 'Main',
+        musicians=sorted(musicians) if isinstance(musicians, Mapping) else [],
+        error=musicians.message if isinstance(musicians, models.ActionResult) else '',
+        style=site_file('operator.css'),
+        script=site_file('operator.js'),
+    )
+
+
 def configured_page(
     page_spec: gui_schema.Page,
     status: models.ShowStatus,

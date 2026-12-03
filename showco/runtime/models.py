@@ -47,6 +47,13 @@ class RecorderStatus(BaseModel, frozen=True):
     last_error: str | None = None
 
 
+class AudioDevice(BaseModel, frozen=True):
+    name: str
+    display_name: str | None = None
+    channels: int = Field(gt=0)
+    online: bool
+
+
 class MidiStatus(BaseModel, frozen=True):
     name: str
     state: str
@@ -97,6 +104,7 @@ class RecsStatus(BaseModel, frozen=True):
     file_size: float | None = None
     file_count: int | None = None
     channels: list[ChannelLevel] = Field(default_factory=list)
+    devices: list[AudioDevice] = Field(default_factory=list)
     offline_sources: list[str] = Field(default_factory=list)
     missing_audio_inputs: list[str] = Field(default_factory=list)
     errors: list[ErrorRecord] = Field(default_factory=list)
@@ -338,6 +346,9 @@ class ShowStatus(BaseModel, frozen=True):
     performance_locked: bool = False
     recording_controls_available: bool = True
     active_faults: list[ActiveFault] = Field(default_factory=list)
+    people_devices: dict[str, AudioDevice | None] = Field(default_factory=dict)
+    show_reconnecting: bool = False
+    show_stream_error: str | None = None
     observed_at: datetime | None = None
     monitoring_error: str | None = None
 

@@ -29,6 +29,7 @@ from . import (
     recording_progress,
     recovery,
     recs_actions,
+    recs_channels,
     recs_snapshot,
     services,
     setlist,
@@ -49,6 +50,8 @@ STATUS_REFRESH_SECONDS = 1.0
 STATUS_MAX_AGE_SECONDS = 5.0
 STATUS_WAIT_SECONDS = 0.4
 STATUS_STORAGE_WARNING_SECONDS = 2.0
+SHOW_RETRY_DELAYS = (0.2, 1.0, 2.0)
+SHOW_STREAM_POLL_SECONDS = 0.1
 SOUNDCHECK_INVALIDATED = 'Configuration or output test requested; repeat soundcheck'
 
 
@@ -70,6 +73,7 @@ class ShowcoApp:
         twitch_readiness: twitch.TwitchReadiness | None = None,
         twitch_state: Path | None = None,
         mixer_specs: Sequence[MixerSpec] = (),
+        poweroff: Callable[[], None] = music.poweroff_pi,
     ) -> None:
         self.recs = recs
         self.streamo = streamo
@@ -81,6 +85,14 @@ class ShowcoApp:
         self.streamo_stop = streamo_stop or services.stop_streamo
         self.twitch_readiness = twitch_readiness
         self.twitch = twitch.TwitchRecovery(twitch_state)
+        self.show_control_lock = threading.Lock()
+        self.show_active = False
+        self.show_stopping = False
+        self.show_shutting_down = False
+        self.show_reconnecting = False
+        self.show_stream_error: str | None = None
+        self.show_stream_wakeup = threading.Event()
+        self.show_stream_lock = threading.Lock()
         self.twitch_probe_lock = threading.Lock()
         self.twitch_blockers: list[str] = []
         self.recovery_restart: Callable[[str], models.ActionResult] = (
@@ -90,6 +102,7 @@ class ShowcoApp:
         self.lyte = lyte
         self.cable_tester = cable_tester
         self.music = music_controller
+        self.poweroff = poweroff
         self.external_wifi = external_wifi
         self.revision = source_revision()
         self.run_started_at = time.time()
@@ -120,6 +133,10 @@ class ShowcoApp:
         )
         self.recording_progress = recording_progress.ProgressMonitor()
         self.recording_inputs = recording_progress.InputMonitor(mixer_specs=mixer_specs)
+        self.people = recs_channels.DeviceInventory(
+            mixer_specs,
+            state_directory / 'channel-counts.json' if state_directory else None,
+        )
         self.setlist = setlist.SetListController(
             state_directory / 'setlist.json' if state_directory else None
         )
@@ -165,6 +182,8 @@ class ShowcoApp:
             return status.model_copy(
                 update={
                     'performance_locked': self.performance_lock.locked,
+                    'show_reconnecting': self.show_active and self.show_reconnecting,
+                    'show_stream_error': self.show_stream_error,
                     'recording_controls_available': status.recording_controls_available
                     and not self.action_in_progress,
                 }
@@ -201,7 +220,8 @@ class ShowcoApp:
     def _observe(self) -> None:
         try:
             status = self._refresh_status()
-            self.observe_twitch(status)
+            if not self.show_active and not self.show_stream_lock.locked():
+                self.observe_twitch(status)
         except (OSError, ValueError, RuntimeError) as error:
             LOGGER.warning('Service observation failed: %s', error)
 
@@ -249,6 +269,11 @@ class ShowcoApp:
                 else:
                     self.incidents.storage_error = self.incidents.load_error
             latest = self.latest_status
+            if latest is not None:
+                try:
+                    self.people.remember(latest[0].people_devices)
+                except OSError as error:
+                    LOGGER.warning('Cannot save device channel counts: %s', error)
             if latest is not None and self.soundcheck_lock.acquire(blocking=False):
                 try:
                     if self.soundcheck_dirty.is_set():
@@ -314,6 +339,9 @@ class ShowcoApp:
         )
         status = models.ShowStatus(
             recs=recs,
+            people_devices=self.people.devices(recs),
+            show_reconnecting=self.show_active and self.show_reconnecting,
+            show_stream_error=self.show_stream_error,
             streamo=streamo,
             lyte=lyte,
             system=self.system.status(),
@@ -486,9 +514,15 @@ class ShowcoApp:
         action = form.get('action', '')
         generation = self.twitch.generation
         stop = action == 'streamo-stop'
-        acquired = not stop and self.action_lock.acquire(blocking=False)
+        show_control = action in {'show-start', 'show-stop', 'show-shutdown'}
+        acquired = not stop and not show_control and self.action_lock.acquire(False)
         try:
-            if stop:
+            if show_control:
+                try:
+                    result = self._show_action(action)
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    result = models.ActionResult(ok=False, message=str(error))
+            elif stop:
                 if self.twitch.stop_lock.acquire(blocking=False):
                     try:
                         result = self._twitch_action(action, generation)
@@ -526,6 +560,171 @@ class ShowcoApp:
             entry = action_log_entry(action, result)
             self.action_log = [entry, *self.action_log[:9]]
         return result
+
+    def _show_action(self, action: str) -> models.ActionResult:
+        if action == 'show-start':
+            return self._start_show()
+        with self.show_control_lock:
+            if self.show_shutting_down:
+                return models.ActionResult(ok=True, message='Shutdown in progress')
+            if action == 'show-stop' and self.show_stopping:
+                return models.ActionResult(ok=True, message='Show is stopping')
+            self.show_shutting_down = action == 'show-shutdown'
+            reconnecting = self.show_reconnecting
+            self.twitch.cancel()
+            self.show_stream_wakeup.set()
+            was_active = self.show_active
+            self.show_active = False
+            self.show_reconnecting = False
+            self.show_stream_error = None
+            self.show_stopping = True
+        shutdown_requested = False
+        try:
+            if action == 'show-shutdown':
+                if self.streamo is not None:
+                    self.streamo_stop()
+                if self.music is not None:
+                    result = self.music.stop()
+                    shutdown_requested = result.ok
+                    return result
+                self.poweroff()
+                shutdown_requested = True
+                return models.ActionResult(ok=True, message='Pi shutdown requested')
+            marker = self.recs.action('mark', label='Show end') if was_active else None
+            if self.music is not None:
+                if not was_active and self.music.status().mode == 'closing':
+                    return models.ActionResult(
+                        ok=True, message='Closing credits are running'
+                    )
+                publisher = self.streamo.status() if self.streamo is not None else None
+                disconnected = (
+                    publisher is not None
+                    and not publisher.closing_in_progress
+                    and publisher.stream_state
+                    not in {'publishing', 'streaming', 'muted'}
+                )
+                stopped = (reconnecting or disconnected) and self.streamo_stop().ok
+                result = self.music.teardown(broadcast_stopped=stopped)
+            elif self.streamo is not None:
+                result = self.streamo_stop()
+            else:
+                result = models.ActionResult(ok=True, message='Show stopped')
+            if marker is not None and not marker.ok:
+                return models.ActionResult(
+                    ok=False,
+                    message=f'{result.message}. Show end marker: {marker.message}',
+                )
+            return result
+        finally:
+            with self.show_control_lock:
+                if action == 'show-shutdown' and not shutdown_requested:
+                    self.show_shutting_down = False
+                if not self.show_shutting_down:
+                    self.show_stopping = False
+
+    def _start_show(self) -> models.ActionResult:
+        with self.show_control_lock:
+            if self.show_stopping or self.show_shutting_down:
+                return models.ActionResult(ok=False, message='Show is stopping')
+            if self.streamo is None:
+                return models.ActionResult(ok=False, message='streamO is disabled')
+            if self.show_active:
+                if self.show_reconnecting:
+                    self.show_stream_wakeup.set()
+                    return models.ActionResult(ok=True, message='Retry requested')
+                return models.ActionResult(ok=True, message='Show already started')
+            if self.music is not None and self.music.status().mode != 'record':
+                prepared = self.music.begin_show()
+                if not prepared.ok:
+                    return prepared
+            marker = self.recs.action('mark', label='Show start')
+            self.show_active = True
+            generation = self.twitch.generation
+            self.show_stream_wakeup.clear()
+            threading.Thread(
+                target=self._publish_show,
+                args=(generation,),
+                daemon=True,
+                name='showco-show-publisher',
+            ).start()
+        return models.ActionResult(
+            ok=marker.ok,
+            message='Starting show'
+            if marker.ok
+            else f'Starting Twitch. Marker: {marker.message}',
+        )
+
+    def _publish_show(self, generation: int) -> None:
+        assert self.streamo is not None
+        with self.show_stream_lock:
+            first = True
+            retries = 0
+            pending_since: float | None = None
+            while generation == self.twitch.generation:
+                status = self.streamo.status()
+                now = time.monotonic()
+                if generation != self.twitch.generation:
+                    return
+                manual = self.show_reconnecting and self.show_stream_wakeup.is_set()
+                if status.ffmpeg_alive and status.stream_state in {
+                    'publishing',
+                    'streaming',
+                    'muted',
+                }:
+                    first = False
+                    retries = 0
+                    pending_since = None
+                    self.show_reconnecting = False
+                    self.show_stream_error = None
+                    self.show_stream_wakeup.clear()
+                elif (
+                    not status.ffmpeg_alive
+                    and status.stream_state in {'stopped', 'failed'}
+                ) or (manual and status.stream_state == 'starting'):
+                    self.show_reconnecting = not first
+                    if pending_since is None:
+                        pending_since = now
+                    delay = (
+                        SHOW_RETRY_DELAYS[min(retries - 1, len(SHOW_RETRY_DELAYS) - 1)]
+                        if retries
+                        else 0.0
+                    )
+                    if manual or now >= pending_since + delay:
+                        self.show_stream_wakeup.clear()
+                        try:
+                            digest = (
+                                self.twitch_readiness.config_digest()
+                                if self.twitch_readiness is not None
+                                else None
+                            )
+                            if self.twitch.authorize(
+                                twitch.BroadcastRun(retry_after=0),
+                                generation,
+                                digest,
+                                startup_timeout=SHOW_RETRY_DELAYS[0]
+                                if manual
+                                else None,
+                            ):
+                                result = self._launch_twitch(generation)
+                                if (
+                                    not result.ok
+                                    and generation == self.twitch.generation
+                                ):
+                                    self.show_stream_error = result.message
+                                    LOGGER.warning('Show publisher: %s', result.message)
+                        except (OSError, ValueError) as error:
+                            if generation == self.twitch.generation:
+                                self.show_stream_error = str(error)
+                                LOGGER.warning('Show publisher: %s', error)
+                        retries += int(not first)
+                        first = False
+                        pending_since = None
+                elif status.service.state == 'offline':
+                    self.show_stream_error = 'Twitch status unavailable'
+                if self.show_stream_wakeup.is_set():
+                    time.sleep(SHOW_STREAM_POLL_SECONDS)
+                else:
+                    self.show_stream_wakeup.wait(SHOW_STREAM_POLL_SECONDS)
 
     def _dispatch_action(
         self, action: str, form: dict[str, str], generation: int

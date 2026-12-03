@@ -51,6 +51,7 @@ class RecsClient:
             file_size=recs_channels._float(totals.get('file_size')),
             file_count=_int(totals.get('file_count')),
             channels=recs_channels.channel_levels(rows),
+            devices=snapshot.devices,
             missing_audio_inputs=snapshot.missing_audio_inputs,
             offline_sources=list(
                 dict.fromkeys(
@@ -124,6 +125,27 @@ class RecsClient:
             }
         except ValidationError:
             return models.ActionResult(ok=False, message='recs sent invalid musician')
+
+    def assign_musician(
+        self, source: str, channels: list[int], name: str, instrument: str
+    ) -> models.ActionResult:
+        response = self._control_command(
+            'assign_musician',
+            {
+                'source': source,
+                'channels': channels,
+                'name': name,
+                'track_name': f'{name} · {instrument}' if instrument else True,
+            },
+        )
+        if isinstance(response, models.ActionResult):
+            return response
+        if isinstance(response, dict) and response.get('type') == 'musician_assignment':
+            self.snapshot_client.invalidate()
+            return models.ActionResult(ok=True, message='Musician assigned')
+        return models.ActionResult(
+            ok=False, message='recs did not confirm the assignment'
+        )
 
     def add_musician(
         self,
@@ -321,6 +343,7 @@ class RecsClient:
         if isinstance(response, models.ActionResult):
             return response
         if response == 'ok':
+            self.snapshot_client.invalidate()
             return models.ActionResult(ok=True, message='recs stereo updated')
         return models.ActionResult(ok=False, message='recs did not update stereo')
 

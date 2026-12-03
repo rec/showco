@@ -302,9 +302,13 @@ class MusicController:
                 )
         return result
 
-    def teardown(self) -> models.ActionResult:
+    def teardown(self, *, broadcast_stopped: bool = False) -> models.ActionResult:
         self._require_cleanup_idle()
-        if self.streamo is not None and not self.streamo.status().toggle_starts_stream:
+        if (
+            not broadcast_stopped
+            and self.streamo is not None
+            and not self.streamo.status().toggle_starts_stream
+        ):
             record = self.closing.status().record
             if (
                 record is None or record.phase == 'teardown-music-playing'
@@ -322,12 +326,15 @@ class MusicController:
             return models.ActionResult(ok=True, message='The show has already ended')
         return self._transition(
             'teardown',
-            'Recording stopped; teardown music is playing'
+            'Broadcast stopped; teardown music is playing'
             if self.teardown_audio
-            else 'Recording paused; no teardown audio configured',
+            else 'Broadcast stopped; no teardown audio configured',
             [
-                ('streamO stopped', self._stop_stream),
-                ('recs paused', self._pause_recording),
+                *(
+                    []
+                    if broadcast_stopped
+                    else [('streamO stopped', self._stop_stream)]
+                ),
                 (
                     'playback stopped',
                     lambda: self._require(self.recs.action('stop_playback')),
@@ -346,6 +353,22 @@ class MusicController:
                 ),
             ],
         )
+
+    def begin_show(self) -> models.ActionResult:
+        self._require_cleanup_idle()
+        self.closing.require_idle()
+        result = self._transition(
+            'record',
+            'Room ready',
+            [
+                ('music stopped', lambda: self.player.stop(self.config.fade_seconds)),
+                ('music returns muted', self.routing.disable),
+                ('room routing restored', self._restore_room),
+            ],
+        )
+        if result.ok:
+            self.closing.clear()
+        return result
 
     def abandon_closing(self) -> models.ActionResult:
         self._require_cleanup_idle()
