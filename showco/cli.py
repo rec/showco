@@ -77,7 +77,7 @@ class WebUiOptions(BaseModel, frozen=True):
         bool,
         tyro.conf.arg(
             name='rehearsal',
-            help='run with simulated recs and streamo services',
+            help='run the full show UI with simulated equipment and services',
         ),
     ] = False
 
@@ -90,7 +90,9 @@ def run_web_ui(options: WebUiOptions) -> int:
     gui_schema.configure_gui(options.gui)
     if not options.rehearsal_mode:
         machine_role.require_target_machine('showco run')
-    if not options.audio and not (options.setup and options.teardown):
+    if not options.rehearsal_mode and not (
+        options.audio or (options.setup and options.teardown)
+    ):
         warning = 'Incidental audio is not configured for both Setup and Tear down'
         getLogger(__name__).warning(warning)
         try:
@@ -104,11 +106,13 @@ def run_web_ui(options: WebUiOptions) -> int:
                 'Could not save audio configuration warning: %s', error
             )
     if options.rehearsal_mode:
+        recs = rehearsal.RehearsalRecsClient()
         streamo = rehearsal.RehearsalStreamoClient()
+        streamo.action('stop')
         server = make_server(
             options.host,
             options.port,
-            recs=rehearsal.RehearsalRecsClient(),
+            recs=recs,
             streamo=streamo,
             system=rehearsal.RehearsalSystemMonitor(),
             mixers=rehearsal.RehearsalMixersMonitor(),
@@ -117,8 +121,14 @@ def run_web_ui(options: WebUiOptions) -> int:
             poweroff=lambda: None,
             lyte=rehearsal.RehearsalLyteClient(),
             streamo_enabled=True,
-            setup=options.setup or options.audio,
-            teardown=options.teardown or options.audio,
+            music_controller=rehearsal.music_controller(
+                recs,
+                streamo,
+                options.setup or options.audio,
+                options.teardown or options.audio,
+            ),
+            recovery_restart=rehearsal.restart_service,
+            soundcheck_disk_identity=lambda path: path,
         )
         print(f'showco rehearsal listening on http://{options.host}:{options.port}')
     else:
@@ -149,9 +159,14 @@ def run_web_ui(options: WebUiOptions) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ERROR_LOG_PATH.unlink(missing_ok=True)
-    logging.configure()
     arguments = sys.argv[1:] if argv is None else argv
+    error_log_path = (
+        ERROR_LOG_PATH.with_name('showco-rehearsal-errors.txt')
+        if arguments[:1] == ['run'] and '--rehearsal' in arguments
+        else ERROR_LOG_PATH
+    )
+    error_log_path.unlink(missing_ok=True)
+    logging.configure()
     with DiagnosticCapture() as record:
         with (
             redirect_stdout(_Tee(sys.stdout, record)),
@@ -196,11 +211,11 @@ def main(argv: list[str] | None = None) -> int:
                 handler.close()
                 error = sys.exception()
                 if isinstance(error, SystemExit) and error.code in (None, 0):
-                    ERROR_LOG_PATH.unlink(missing_ok=True)
+                    error_log_path.unlink(missing_ok=True)
                 elif status != 0 or error is not None:
-                    _append_error_report(record, status, error)
+                    _append_error_report(error_log_path, record, status, error)
                 else:
-                    ERROR_LOG_PATH.unlink(missing_ok=True)
+                    error_log_path.unlink(missing_ok=True)
             return status
 
 
@@ -254,14 +269,15 @@ class _Tee:
 
 
 def _append_error_report(
-    record: DiagnosticCapture, status: int | None, error: BaseException | None
+    path: Path,
+    record: DiagnosticCapture,
+    status: int | None,
+    error: BaseException | None,
 ) -> None:
     if isinstance(error, SystemExit) and error.code in (None, 0):
         return
     try:
-        descriptor = os.open(
-            ERROR_LOG_PATH, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600
-        )
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         with os.fdopen(descriptor, 'a', newline='') as output:
             output.write(f'\n--- showCo failure {datetime.now(UTC).isoformat()} ---\n')
             output.write(record.getvalue())
@@ -273,6 +289,6 @@ def _append_error_report(
                 output.write(f'showCo exited with status {status}\n')
     except OSError as failure:
         print(
-            f'Could not save showCo diagnostics to {ERROR_LOG_PATH}: {failure}',
+            f'Could not save showCo diagnostics to {path}: {failure}',
             file=sys.stderr,
         )

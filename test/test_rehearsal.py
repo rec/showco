@@ -6,6 +6,32 @@ from showco.runtime import rehearsal
 
 
 class RehearsalTests(unittest.TestCase):
+    def test_show_phases_change_simulated_recording_and_music(self) -> None:
+        recs = rehearsal.RehearsalRecsClient()
+        streamo = rehearsal.RehearsalStreamoClient()
+        music = rehearsal.music_controller(recs, streamo, [], [])
+        self.addCleanup(music.close)
+        original_session = recs.status().session_directory
+
+        self.assertTrue(music.setup().ok)
+        self.assertEqual(music.status().mode, 'setup')
+        self.assertEqual(music.status().state, 'playing')
+        self.assertTrue(recs.status().paused)
+        paused_seconds = recs.status().recorded_seconds
+        self.assertEqual(recs.status().recorded_seconds, paused_seconds)
+        self.assertEqual(streamo.status().stream_state, 'stopped')
+
+        self.assertTrue(music.record().ok)
+        self.assertEqual(music.status().mode, 'record')
+        self.assertEqual(music.status().state, 'stopped')
+        self.assertFalse(recs.status().paused)
+        self.assertNotEqual(recs.status().session_directory, original_session)
+
+        self.assertTrue(music.teardown().ok)
+        self.assertEqual(music.status().mode, 'teardown')
+        self.assertEqual(music.status().state, 'playing')
+        self.assertFalse(recs.status().paused)
+
     def test_rehearsal_recs_returns_recording_status(self) -> None:
         recs = rehearsal.RehearsalRecsClient()
 

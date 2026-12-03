@@ -72,9 +72,12 @@ sessions within a qualifying group remain in its report.
 
 Ordinary provisioning installs missing packages without running `apt-get upgrade`; add `--upgrade` when a package upgrade is intended.
 
-Internal target commands live under `showco run`. For local UI development,
-`showco run --rehearsal` starts the web server with simulated recs, streamO,
-system, and mixer data. It does not simulate waveform events or lyte.
+Internal target commands live under `showco run`. To rehearse a show on the
+development machine, run `uv run showco run --rehearsal` and open
+<http://127.0.0.1:17352/main>. Use **Start show**, **Stop show**, and **Shutdown**
+with simulated recording, streaming, lighting, mixer controls, and incidental
+music. Closing credits run for six seconds, including a two-second black
+interval. Rehearsal state resets when you restart the server.
 
 ## Documentation
 

@@ -394,6 +394,9 @@ def make_server(
     external_wifi: ExternalWifi | None = None,
     streamo_stop: Callable[[], models.ActionResult] | None = None,
     poweroff: Callable[[], None] = music.poweroff_pi,
+    music_controller: music.MusicController | None = None,
+    recovery_restart: Callable[[str], models.ActionResult] | None = None,
+    soundcheck_disk_identity: Callable[[str], str] | None = None,
 ) -> ThreadingHTTPServer:
     handler = type('ConfiguredShowcoHandler', (ShowcoHandler,), {})
     recs_client = recs or RecsClient()
@@ -412,7 +415,7 @@ def make_server(
         if performance_enabled
         else None
     )
-    music_controller = music.controller_from_specs(
+    music_controller = music_controller or music.controller_from_specs(
         recs_client,
         mixer_specs or [],
         streamo_client,
@@ -452,6 +455,10 @@ def make_server(
         mixer_specs=mixer_specs or (),
         poweroff=poweroff,
     )
+    if recovery_restart is not None:
+        app.recovery_restart = recovery_restart
+    if soundcheck_disk_identity is not None:
+        app.soundcheck.identity = soundcheck_disk_identity
     handler.app = app
     server = ShowcoServer((host, port), handler)
     server.app = app

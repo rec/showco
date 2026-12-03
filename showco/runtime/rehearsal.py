@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import math
+import threading
 import time
+from contextlib import nullcontext
+from pathlib import Path
 
 from reccy.entities import Musician
 
 from ..streamo.client import StreamoClient
-from . import models
+from ..x18.music import MusicPlayer, MusicPlayerStatus, X18MusicRouting
+from . import models, music
 from .lyte import LyteClient
 from .mixer import MixersMonitor
 from .recs import RecsClient
@@ -16,7 +20,12 @@ from .system import SystemMonitor
 
 class RehearsalRecsClient(RecsClient):
     def __init__(self) -> None:
+        super().__init__()
         self.started_at = time.time()
+        self.recording_since: float | None = self.started_at
+        self.recorded_seconds = 0.0
+        self.recording_lock = threading.Lock()
+        self.playback = models.PlaybackStatus()
         self.calibration_count = 0
         self.rehearsal_tracks = [[channel] for channel in range(1, 19)]
         self.rehearsal_track_names: dict[str, dict[str, int]] = {}
@@ -27,25 +36,39 @@ class RehearsalRecsClient(RecsClient):
         }
 
     def status(self) -> models.RecsStatus:
-        elapsed = time.time() - self.started_at
+        with self.recording_lock:
+            now = time.time()
+            started_at = self.started_at
+            recording_since = self.recording_since
+            recorded = self.recorded_seconds
+            playback = self.playback
+        if recording_since is not None:
+            recorded += now - recording_since
+        elapsed = now - started_at
         return models.RecsStatus(
             service=models.ServiceStatus(
                 name='recs',
                 state='connected',
             ),
             snapshot_available=True,
+            paused=recording_since is None,
+            session_started_at=started_at,
+            session_directory=f'/rehearsal/recordings/{started_at}',
+            instance_token='rehearsal',
             elapsed_seconds=elapsed,
-            recorded_seconds=max(0.0, elapsed - 0.2),
-            file_size=elapsed * 9_000_000,
+            recorded_seconds=recorded,
+            file_size=recorded * 9_000_000,
             file_count=18,
             devices=[models.AudioDevice(name='X18', channels=18, online=True)],
+            playback=playback,
             channels=[
                 c.model_copy(
                     update={
                         'name': track_name(
                             self.rehearsal_track_names, c.device, c.channels[0]
                         )
-                        or c.name
+                        or c.name,
+                        'recorded_seconds': recorded,
                     }
                 )
                 for c in rehearsal_channels(elapsed, self.rehearsal_tracks)
@@ -208,6 +231,24 @@ class RehearsalRecsClient(RecsClient):
         return models.ActionResult(ok=True, message=f'rehearsal recs set {address}')
 
     def action(self, command: str, **fields: object) -> models.ActionResult:
+        with self.recording_lock:
+            now = time.time()
+            match command:
+                case 'pause_recording':
+                    self._pause_recording(now)
+                case 'resume_recording' if self.recording_since is None:
+                    self.recording_since = now
+                case 'new_session':
+                    self.started_at = now
+                    self.recorded_seconds = 0.0
+                    if self.recording_since is not None:
+                        self.recording_since = now
+                case 'play_session' | 'continue_playback':
+                    self.playback = models.PlaybackStatus(state='playing', session=-1)
+                case 'pause_playback' if self.playback.state == 'playing':
+                    self.playback = self.playback.model_copy(update={'state': 'paused'})
+                case 'stop_playback':
+                    self.playback = models.PlaybackStatus()
         if fields:
             return models.ActionResult(
                 ok=True, message=f'rehearsal recs {command} {fields} succeeded'
@@ -216,8 +257,19 @@ class RehearsalRecsClient(RecsClient):
             ok=True, message=f'rehearsal recs {command} succeeded'
         )
 
+    def pause_recording(self) -> bool:
+        with self.recording_lock:
+            return self._pause_recording(time.time())
+
     def shutdown(self) -> models.ActionResult:
         return models.ActionResult(ok=True, message='rehearsal recs shutdown requested')
+
+    def _pause_recording(self, now: float) -> bool:
+        if self.recording_since is None:
+            return False
+        self.recorded_seconds += now - self.recording_since
+        self.recording_since = None
+        return True
 
 
 class RehearsalLyteClient(LyteClient):
@@ -252,18 +304,27 @@ class RehearsalStreamoClient(StreamoClient):
         self.started_at = time.time()
         self.muted = False
         self.stopped = False
+        self.closing: tuple[str, float] | None = None
         self.actions: list[tuple[str, dict[str, object]]] = []
 
     def status(self, *, include_service_status: bool = True) -> models.StreamoStatus:
+        closing = self._closing_status()
+        stopped = self.stopped or (closing is not None and closing.state == 'completed')
         return models.StreamoStatus(
             service=models.ServiceStatus(name='streamo', state='connected'),
-            stream_state='stopped' if self.stopped else 'streaming',
+            stream_state='stopped' if stopped else 'streaming',
+            streaming_service='twitch',
             muted=self.muted,
-            ffmpeg_alive=not self.stopped,
-            audio_seconds=0.0 if self.stopped else time.time() - self.started_at,
+            ffmpeg_alive=not stopped,
+            audio_seconds=0.0 if stopped else time.time() - self.started_at,
             clipping=False,
-            output_bitrate_kbps=310.0 if not self.stopped else 0.0,
+            output_bitrate_kbps=0.0 if stopped else 310.0,
+            closing=closing,
         )
+
+    def start_closing(self, operation_id: str) -> str:
+        self.closing = (operation_id, time.time())
+        return operation_id
 
     def action(self, command: str, **fields: object) -> models.ActionResult:
         self.actions.append((command, fields))
@@ -273,16 +334,90 @@ class RehearsalStreamoClient(StreamoClient):
             self.muted = False
         elif command == 'stop':
             self.stopped = True
+            self.closing = None
         return models.ActionResult(
             ok=True, message=f'rehearsal streamo {command} succeeded'
         )
 
     def restart(self) -> models.ActionResult:
+        self.closing = None
         self.stopped = False
         self.started_at = time.time()
         return models.ActionResult(
             ok=True, message='rehearsal streamo restart requested'
         )
+
+    def _closing_status(self) -> models.ClosingStatus | None:
+        if (closing := self.closing) is None:
+            return None
+        operation_id, started_at = closing
+        elapsed = time.time() - started_at
+        credits_seconds = 4.0
+        duration = credits_seconds + 2.0
+        complete = elapsed >= duration
+        black_at = started_at + credits_seconds
+        phase = 'black' if elapsed >= credits_seconds else 'credits'
+        return models.ClosingStatus(
+            operation_id=operation_id,
+            state='completed' if complete else 'running',
+            phase='completed' if complete else phase,
+            page=1 if elapsed < credits_seconds else None,
+            page_count=1,
+            started_at=started_at,
+            black_at=black_at,
+            black_started_at=black_at if elapsed >= credits_seconds else None,
+            elapsed_seconds=min(elapsed, duration),
+            duration_seconds=duration,
+        )
+
+
+class RehearsalMusicPlayer(MusicPlayer):
+    def start(self, paths: list[Path], fade_seconds: float) -> None:
+        self.status_value = MusicPlayerStatus(state='playing', track=paths[0])
+
+    def stop(self, fade_seconds: float) -> None:
+        self.status_value = MusicPlayerStatus()
+
+
+class RehearsalMixerOsc:
+    def __init__(self) -> None:
+        self.values: dict[str, str | int | float | bool] = {'/lr/mix/fader': 0.75}
+
+    def query(self, path: str) -> str | int | float | bool:
+        return self.values.get(path, int(path.endswith('/mix/lr')))
+
+    def set(self, path: str, value: str | int | float | bool) -> None:
+        self.values[path] = value
+
+
+def music_controller(
+    recs: RehearsalRecsClient,
+    streamo: RehearsalStreamoClient,
+    setup: list[Path],
+    teardown: list[Path],
+) -> music.MusicController:
+    config = music.MusicConfig(fade_seconds=0.1)
+    osc = RehearsalMixerOsc()
+    return music.MusicController(
+        recs,
+        RehearsalMusicPlayer(config.source_channels, []),
+        X18MusicRouting(
+            'rehearsal',
+            0,
+            config.source_channels,
+            osc_factory=lambda host, port: nullcontext(osc),
+        ),
+        config,
+        poweroff=lambda: None,
+        streamo=streamo,
+        streamo_restart=streamo.restart,
+        setup=setup or [Path('Rehearsal setup music')],
+        teardown=teardown or [Path('Rehearsal teardown music')],
+    )
+
+
+def restart_service(name: str) -> models.ActionResult:
+    return models.ActionResult(ok=True, message=f'Rehearsal {name} restart requested')
 
 
 class RehearsalSystemMonitor(SystemMonitor):
