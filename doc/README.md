@@ -37,9 +37,11 @@ changing protected controls. Lock state survives a panel restart.
   Repeating Record preserves an active session or resumes it if paused.
 - **Start Twitch** is a separate request and leaves recs running. Provisioning
   and streamO updates leave the publisher stopped; it stays off at boot.
-  After failure, showCo can attempt three recoveries after checking storage,
-  clock synchronization and fresh recorder audio. Stop Twitch cancels recovery;
-  restarting showCo clears recovery authorization.
+  After a failure, showCo keeps retrying after checking storage, clock
+  synchronization and fresh recorder audio. The delay between recovery checks
+  grows from 5 to 10 to 15 seconds and stays there. A confirmed live broadcast
+  resets the backoff. Stop Twitch and End show cancel recovery. Restarting
+  showCo clears recovery authorization.
 - **End show** runs streamO closing credits while recording continues. During
   final black it fades the room master down; after broadcasting stops it pauses
   recs, isolates instruments from LR and fades in teardown music. If Twitch is

@@ -82,7 +82,6 @@ class ShowcoApp:
         self.twitch_readiness = twitch_readiness
         self.twitch = twitch.TwitchRecovery(twitch_state)
         self.twitch_probe_lock = threading.Lock()
-        self.twitch_probe_after = 0.0
         self.twitch_blockers: list[str] = []
         self.recovery_restart: Callable[[str], models.ActionResult] = (
             services.restart_service
@@ -323,11 +322,7 @@ class ShowcoApp:
             revision=self.revision,
             run_started_at=self.run_started_at,
             twitch_blockers=self.twitch_blockers if twitch_off else [],
-            twitch_recovery_pending=bool(
-                recovery_needed
-                and twitch_run
-                and twitch_run.attempts < twitch.MAX_RECOVERIES
-            ),
+            twitch_recovery_pending=recovery_needed,
             twitch_recovery_message=self.twitch.message(
                 recovery_needed, streamo.service.last_error or ''
             ),
@@ -836,20 +831,29 @@ class ShowcoApp:
         if (
             self.twitch_readiness is None
             or self.streamo is None
-            or not status.streamo.toggle_starts_stream
             or status.music.mode in {'closing', 'teardown', 'transitioning', 'fault'}
-            or time.monotonic() < self.twitch_probe_after
             or not self.twitch_probe_lock.acquire(blocking=False)
         ):
             return
         try:
             generation = self.twitch.generation
             run = self.twitch.run
+            if run is None:
+                return
+            if status.streamo.ffmpeg_alive and status.streamo.stream_state in {
+                'streaming',
+                'muted',
+            }:
+                self.twitch.reset_backoff(run)
+                return
             if (
-                run is not None
-                and status.streamo.stream_state == 'stopped'
+                not status.streamo.toggle_starts_stream
+                or time.monotonic() < run.retry_after
+            ):
+                return
+            if (
+                status.streamo.stream_state == 'stopped'
                 and not run.launch_failed
-                and time.monotonic() >= run.retry_after
                 and self.action_lock.acquire(False)
             ):
                 try:
@@ -861,11 +865,8 @@ class ShowcoApp:
                 finally:
                     self.action_lock.release()
             if (
-                self.twitch.run is not run
-                or run is None
-                or run.attempts >= twitch.MAX_RECOVERIES
-                or not run.needs_recovery(status.streamo)
-                or time.monotonic() < run.retry_after
+                not run.needs_recovery(status.streamo)
+                or (run := self.twitch.schedule_retry(run, time.monotonic())) is None
             ):
                 return
             show = self._fresh_twitch_status(status.streamo)
@@ -886,26 +887,16 @@ class ShowcoApp:
                     or 'Publisher stopped'
                 )
                 if not self.twitch.authorize(
-                    twitch.BroadcastRun(
-                        attempts=run.attempts + 1,
-                        retry_after=time.monotonic() + twitch.RETRY_DELAY_SECONDS,
-                        failure=failure,
-                    ),
+                    run.model_copy(update={'failure': failure, 'launch_failed': False}),
                     generation,
                     self.twitch_readiness.config_sha256,
                 ):
                     return
-                LOGGER.warning(
-                    'Twitch automatic recovery %d/%d: %s',
-                    run.attempts + 1,
-                    twitch.MAX_RECOVERIES,
-                    failure,
-                )
+                LOGGER.warning('Twitch automatic recovery: %s', failure)
                 self._launch_twitch(generation)
             finally:
                 self.action_lock.release()
         finally:
-            self.twitch_probe_after = time.monotonic() + twitch.RETRY_DELAY_SECONDS
             self.twitch_probe_lock.release()
 
     def _twitch_check_still_current(self, checked: models.ShowStatus) -> bool:

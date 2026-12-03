@@ -205,7 +205,7 @@ def make_app(
     return application
 
 
-def test_twitch_only_starts_after_a_fresh_explicit_request_and_recovers_three_times(
+def test_twitch_retries_beyond_three_attempts_with_a_fifteen_second_cap(
     ready: models.ShowStatus, tmp_path: Path, clock: list[float]
 ) -> None:
     gate = mock.Mock()
@@ -215,15 +215,10 @@ def test_twitch_only_starts_after_a_fresh_explicit_request_and_recovers_three_ti
     application = make_app(ready, path, gate, launch)
     request = {'action': 'streamo-start'}
 
-    def observe(show: models.ShowStatus = ready) -> None:
-        clock[0] += 10
-        application.observe_twitch(show)
-
-    observe()
+    application.observe_twitch(ready)
     launch.assert_not_called()
     gate.check.assert_not_called()
     gate.check.return_value = ['Selected recs audio stalled']
-    observe()
     assert application.status().twitch_toggle_available
     assert application.run_action(request).ok
     assert not application.run_action(request).ok
@@ -234,30 +229,65 @@ def test_twitch_only_starts_after_a_fresh_explicit_request_and_recovers_three_ti
     )
     assert application.streamo is not None
     application.streamo.status.return_value = failed.streamo
-    # A failed prerequisite leaves the full recovery budget intact.
     gate.check.return_value = ['Clock synchronization lost']
-    observe(failed)
+    clock[0] += 5
+    application.observe_twitch(failed)
     launch.assert_called_once()
+    assert application.status().twitch_recovery_pending
+    assert gate.check.call_count == 1
     gate.check.return_value = []
-    observe(failed)
-    assert launch.call_count == 2
-    observe(failed)
-    assert launch.call_count == 3
-    live = ready.model_copy(
-        update={
-            'streamo': ready.streamo.model_copy(
-                update={'stream_state': 'streaming', 'ffmpeg_alive': True}
-            )
-        }
-    )
-    observe(live)
-    observe(failed)
-    observe(failed)
-    assert launch.call_count == 4
+    for checks, delay in enumerate((5, 10, 15, 15, 15), start=1):
+        clock[0] += delay - 1
+        application.observe_twitch(failed)
+        assert gate.check.call_count == checks
+        assert launch.call_count == checks
+        clock[0] += 1
+        application.observe_twitch(failed)
+        assert gate.check.call_count == checks + 1
+        assert launch.call_count == checks + 1
     application.recs.action.assert_not_called()
-    assert 'recovery exhausted' in application.status().twitch_message
-    assert application.run_action(request).ok
-    assert launch.call_count == 5
+    assert application.status().twitch_recovery_pending
+
+
+@pytest.mark.parametrize('publisher_state', ['streaming', 'muted', 'publishing'])
+def test_only_confirmed_broadcast_resets_recovery_backoff(
+    ready: models.ShowStatus, tmp_path: Path, clock: list[float], publisher_state: str
+) -> None:
+    gate = mock.Mock()
+    gate.check.return_value = []
+    launch = mock.Mock(return_value=models.ActionResult(ok=True, message='Started'))
+    application = make_app(ready, tmp_path / 'broadcast.json', gate, launch)
+    assert application.run_action({'action': 'streamo-start'}).ok
+    failed = ready.model_copy(
+        update={'streamo': ready.streamo.model_copy(update={'stream_state': 'failed'})}
+    )
+    assert application.streamo is not None
+    application.streamo.status.return_value = failed.streamo
+    for delay in (5, 5, 10):
+        clock[0] += delay
+        application.observe_twitch(failed)
+    assert launch.call_count == 4
+
+    application.observe_twitch(
+        ready.model_copy(
+            update={
+                'streamo': ready.streamo.model_copy(
+                    update={
+                        'stream_state': publisher_state,
+                        'ffmpeg_alive': True,
+                    }
+                ),
+            }
+        )
+    )
+    application.observe_twitch(failed)
+    if publisher_state == 'publishing':
+        assert launch.call_count == 4
+    else:
+        assert launch.call_count == 5
+        clock[0] += 5
+        application.observe_twitch(failed)
+        assert launch.call_count == 6
 
 
 def test_stop_cancels_recovery_during_readiness_probe(

@@ -20,15 +20,15 @@ from streamo.recs_input import RecsConnection
 
 from . import models
 
-MAX_RECOVERIES = 3
 RETRY_DELAY_SECONDS = 5
+MAX_RETRY_DELAY_SECONDS = 15
 CLOCK_SYNC_MAX_AGE_SECONDS = 3600
 CLOCK_SYNC_MARKER = Path('/run/systemd/timesync/synchronized')
 LAUNCH_WINDOW_SECONDS = 90
 
 
 class BroadcastRun(BaseModel, frozen=True):
-    attempts: int = Field(default=0, ge=0, le=MAX_RECOVERIES)
+    attempts: int = Field(default=0, ge=0)
     retry_after: float = Field(ge=0, allow_inf_nan=False)
     failure: str = ''
     launch_failed: bool = False
@@ -91,6 +91,22 @@ class TwitchRecovery:
                     self.permit_file.close()
                     self.permit_file = None
 
+    def schedule_retry(self, run: BroadcastRun, now: float) -> BroadcastRun | None:
+        with self.lock:
+            if self.run is not run:
+                return None
+            attempts = run.attempts + 1
+            delay = min(attempts * RETRY_DELAY_SECONDS, MAX_RETRY_DELAY_SECONDS)
+            self.run = run.model_copy(
+                update={'attempts': attempts, 'retry_after': now + delay}
+            )
+            return self.run
+
+    def reset_backoff(self, run: BroadcastRun) -> None:
+        with self.lock:
+            if self.run is run and (run.attempts or run.failure):
+                self.run = BroadcastRun(retry_after=0)
+
     def cancel(self, *, generation: int | None = None) -> None:
         with self.lock:
             if generation is not None and generation != self.generation:
@@ -108,20 +124,13 @@ class TwitchRecovery:
                     # The closed lock has already revoked the grant.
                     pass
 
-    def message(self, off: bool, failure: str) -> str:
+    def message(self, pending: bool, failure: str) -> str:
         run = self.run
         if self.error or run is None:
             return self.error
-        failure = failure or run.failure
-        if off and run.attempts == MAX_RECOVERIES:
-            return (
-                f'Automatic recovery exhausted. Press Retry Twitch. {failure}'.rstrip()
-            )
-        if run.failure or off:
-            return (
-                f'Twitch recovery attempts used: {run.attempts}/{MAX_RECOVERIES}. '
-                f'{failure}'
-            ).rstrip()
+        if pending:
+            detail = failure or run.failure
+            return f'Automatic Twitch recovery scheduled. {detail}'.rstrip()
         return ''
 
 
