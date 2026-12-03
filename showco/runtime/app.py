@@ -89,6 +89,7 @@ class ShowcoApp:
         self.show_active = False
         self.show_stopping = False
         self.show_shutting_down = False
+        self.shutdown_recording_confirmed = False
         self.show_reconnecting = False
         self.show_stream_error: str | None = None
         self.show_stream_wakeup = threading.Event()
@@ -184,6 +185,7 @@ class ShowcoApp:
                     'performance_locked': self.performance_lock.locked,
                     'show_reconnecting': self.show_active and self.show_reconnecting,
                     'show_stream_error': self.show_stream_error,
+                    'shutdown_recording_confirmed': self.shutdown_recording_confirmed,
                     'recording_controls_available': status.recording_controls_available
                     and not self.action_in_progress,
                 }
@@ -342,6 +344,7 @@ class ShowcoApp:
             people_devices=self.people.devices(recs),
             show_reconnecting=self.show_active and self.show_reconnecting,
             show_stream_error=self.show_stream_error,
+            shutdown_recording_confirmed=self.shutdown_recording_confirmed,
             streamo=streamo,
             lyte=lyte,
             system=self.system.status(),
@@ -583,6 +586,13 @@ class ShowcoApp:
             if action == 'show-shutdown':
                 if self.streamo is not None:
                     self.streamo_stop()
+                paused = self.recs.pause_recording()
+                if isinstance(paused, bool):
+                    self.shutdown_recording_confirmed = True
+                else:
+                    LOGGER.warning(
+                        'Cannot confirm recording stopped: %s', paused.message
+                    )
                 if self.music is not None:
                     result = self.music.stop()
                     shutdown_requested = result.ok
@@ -619,6 +629,7 @@ class ShowcoApp:
             with self.show_control_lock:
                 if action == 'show-shutdown' and not shutdown_requested:
                     self.show_shutting_down = False
+                    self.shutdown_recording_confirmed = False
                 if not self.show_shutting_down:
                     self.show_stopping = False
 

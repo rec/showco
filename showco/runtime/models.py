@@ -349,6 +349,7 @@ class ShowStatus(BaseModel, frozen=True):
     people_devices: dict[str, AudioDevice | None] = Field(default_factory=dict)
     show_reconnecting: bool = False
     show_stream_error: str | None = None
+    shutdown_recording_confirmed: bool = False
     observed_at: datetime | None = None
     monitoring_error: str | None = None
 

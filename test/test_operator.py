@@ -17,6 +17,30 @@ def test_main_keeps_actions_available_without_status() -> None:
     assert 'Acknowledge' not in html
 
 
+def test_shutdown_reports_recording_stopped_after_recs_confirms() -> None:
+    recs = rehearsal.RehearsalRecsClient()
+
+    def poweroff() -> None:
+        assert recs.status().paused
+
+    app = ShowcoApp(
+        recs,
+        None,
+        rehearsal.RehearsalSystemMonitor(),
+        rehearsal.RehearsalMixersMonitor(),
+        poweroff=poweroff,
+    )
+    status = app.http_status()
+    assert status is not None
+    assert not status.shutdown_recording_confirmed
+
+    assert app.run_action({'action': 'show-shutdown'}).ok
+
+    status = app.http_status()
+    assert status is not None
+    assert status.shutdown_recording_confirmed
+
+
 def test_people_rehearsal_assigns_the_instrument_to_the_selected_track() -> None:
     recs = rehearsal.RehearsalRecsClient()
     assert recs.add_musician('sara', [], None, [], []).ok

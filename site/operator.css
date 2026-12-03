@@ -24,6 +24,7 @@ button:disabled, option[data-offline] { color: #9da2ac; }
 .show-buttons button { min-height: 5rem; font-size: 1.25rem; font-weight: 650; }
 [value="show-start"] { background: #214a36; border-color: #3e8b63; }
 [value="show-stop"] { background: #52372a; border-color: #a07452; }
+[value="show-stop"][data-twitch-live] { background: #ffab5c; border-color: #ffce9d; color: #28170b; }
 [value="show-shutdown"] { background: #4a2932; border-color: #9a5d6e; }
 #levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .3rem .6rem; }
 .level { display: flex; align-items: center; gap: .4rem; font-size: .85rem; }

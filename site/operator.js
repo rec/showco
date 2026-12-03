@@ -1,6 +1,7 @@
 (() => {
   const result = document.getElementById('action-result');
   const main = document.querySelector('.show-buttons');
+  const stop = main?.querySelector('[value=show-stop]');
   const live = document.getElementById('live-status');
   const device = document.getElementById('device');
   let state;
@@ -194,8 +195,11 @@
       if (main) {
         main.querySelector('[value=show-start]').textContent = state.show_reconnecting
           ? 'Reconnecting' : 'Start show';
-        const recording = state.recs.service.state !== 'connected' || !state.recs.snapshot_available
+        const recording = state.shutdown_recording_confirmed ? 'Recording stopped'
+          : state.recs.service.state !== 'connected' || !state.recs.snapshot_available
           ? 'Recording status unavailable' : state.recs.paused ? 'Recording paused' : 'Recording enabled';
+        stop.toggleAttribute('data-twitch-live', state.streamo.ffmpeg_alive &&
+          ['streaming', 'muted'].includes(state.streamo.stream_state));
         const stream = state.show_reconnecting ? 'reconnecting'
           : state.streamo.stream_state === 'publishing' ? 'publishing, delivery unverified'
           : state.streamo.stream_state;
@@ -205,6 +209,7 @@
       }
     }).catch(() => {
       state = undefined;
+      stop?.removeAttribute('data-twitch-live');
       if (live && live.textContent !== 'Live status unavailable') {
         live.textContent = 'Live status unavailable';
       }
