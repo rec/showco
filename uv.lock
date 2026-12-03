@@ -987,7 +987,7 @@ dependencies = [
 [[package]]
 name = "recs"
 version = "0.13.1"
-source = { git = "https://github.com/rec/recs.git?branch=main#626dfc7ea49db413ea6e3a6b1a317c397252db79" }
+source = { git = "https://github.com/rec/recs.git?branch=main#6d350b085bba3d27c3d4af2fecbbe82584beea70" }
 dependencies = [
     { name = "dvice" },
     { name = "humanfriendly" },
@@ -1174,7 +1174,7 @@ wheels = [
 [[package]]
 name = "streamo"
 version = "0.2.0"
-source = { git = "https://github.com/rec/streamo.git?branch=main#6ba700d54af5c8bce2ede9fc5ad352515b1afefc" }
+source = { git = "https://github.com/rec/streamo.git?branch=main#675e0c1fde79424a47f8b577a3fe1fb7a06737f0" }
 dependencies = [
     { name = "google-auth" },
     { name = "google-auth-oauthlib" },
