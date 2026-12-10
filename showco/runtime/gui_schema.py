@@ -333,6 +333,7 @@ class Gui(BaseModel, frozen=True):
     version: Literal[1]
     name: str
     default_page: str
+    light_mode: bool = True
     pages: list[Page]
 
     @model_validator(mode='after')

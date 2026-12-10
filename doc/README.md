@@ -12,6 +12,9 @@ From the development machine, `showco panel` opens it through SSH without
 switching Wi-Fi. Leave the command running; Ctrl-C closes the tunnel. Use
 `showco panel --port 17353` if the local port is occupied.
 
+Main and People use the light theme by default. Set `light_mode = false` at
+the top level of the GUI TOML file to use the dark theme.
+
 Open **Main** for the three show controls. recs starts recording at boot and
 the show controls keep the current session running until shutdown.
 

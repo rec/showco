@@ -116,6 +116,7 @@ class ShowcoHandler(BaseHTTPRequestHandler):
                 views.operator_page(
                     people,
                     rehearsal_mode=self.rehearsal_mode,
+                    light_mode=document.light_mode,
                 )
             )
             return

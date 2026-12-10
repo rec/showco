@@ -28,10 +28,12 @@ def operator_page(
     people: bool,
     *,
     rehearsal_mode: bool = False,
+    light_mode: bool = True,
 ) -> str:
     return GUI_TEMPLATES.get_template('operator.html.j2').render(
         tab='People' if people else 'Main',
         rehearsal_mode=rehearsal_mode,
+        theme='light' if light_mode else 'dark',
         style=site_file('operator.css'),
         script=site_file('people.js' if people else 'operator.js'),
     )

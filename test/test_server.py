@@ -10,7 +10,7 @@ from io import BytesIO
 from threading import BoundedSemaphore, Event, Lock, Thread, current_thread
 from unittest import mock
 
-from showco.runtime import models, music, rehearsal, server
+from showco.runtime import gui_schema, models, music, rehearsal, server
 from showco.runtime.app import ShowcoApp
 from showco.runtime.lyte import LyteClient
 from showco.runtime.server import MAX_WAVEFORM_CONNECTIONS, ShowcoHandler, ShowcoServer
@@ -85,6 +85,29 @@ class ServerTests(unittest.TestCase):
         handler._html('page')
 
         handler.send_header.assert_any_call('Cache-Control', 'no-store')
+
+    def test_operator_tabs_use_the_configured_theme(self) -> None:
+        config = gui_schema.DEFAULT_GUI_PATH.read_text()
+        for setting, theme in (('', 'light'), ('light_mode = false', 'dark')):
+            document = gui_schema.parse_gui(
+                config.replace('light_mode = true', setting), 'test GUI'
+            )
+            for path in ('/main', '/people'):
+                with self.subTest(path=path, theme=theme):
+                    handler = object.__new__(ShowcoHandler)
+                    handler.path = path
+                    handler.server = mock.Mock(request_slots=BoundedSemaphore(1))
+                    handler.wfile = BytesIO()
+                    handler.send_response = mock.Mock()
+                    handler.send_header = mock.Mock()
+                    handler.end_headers = mock.Mock()
+                    with mock.patch.object(
+                        gui_schema, 'current_gui', return_value=document
+                    ):
+                        handler.do_GET()
+                    self.assertIn(
+                        f'data-theme="{theme}"'.encode(), handler.wfile.getvalue()
+                    )
 
     def test_waveform_event_uses_server_sent_event_format(self) -> None:
         handler = object.__new__(ShowcoHandler)

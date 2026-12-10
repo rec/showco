@@ -1,6 +1,7 @@
 version = 1
 name = "showCo"
 default_page = "show"
+light_mode = true
 
 [[pages]]
 name = "show"
