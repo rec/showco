@@ -3,13 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>showCo {{ tab }}</title>
+  <title>showCo {{ tab }}{% if rehearsal_mode %} · Rehearsal{% endif %}</title>
   <style>{{ style | safe }}</style>
 </head>
 <body>
   <nav aria-label="Show controls">
     <a href="/main"{% if tab == 'Main' %} aria-current="page"{% endif %}>Main</a>
     <a href="/people"{% if tab == 'People' %} aria-current="page"{% endif %}>People</a>
+    {% if rehearsal_mode %}<span class="rehearsal-label">Rehearsal</span>{% endif %}
   </nav>
   <main>
     {% if tab == 'Main' %}

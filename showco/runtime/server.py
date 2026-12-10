@@ -55,6 +55,7 @@ class FormError(ValueError):
 
 class ShowcoHandler(BaseHTTPRequestHandler):
     app: ClassVar[ShowcoApp]
+    rehearsal_mode: ClassVar[bool] = False
 
     def do_GET(self) -> None:
         if self.path == '/waveforms':
@@ -106,7 +107,9 @@ class ShowcoHandler(BaseHTTPRequestHandler):
             people = self.path == '/people'
             self._html(
                 views.operator_page(
-                    people, self.app.recs.musicians() if people else None
+                    people,
+                    self.app.recs.musicians() if people else None,
+                    rehearsal_mode=self.rehearsal_mode,
                 )
             )
             return
@@ -398,8 +401,11 @@ def make_server(
     recovery_restart: Callable[[str], models.ActionResult] | None = None,
     soundcheck_disk_identity: Callable[[str], str] | None = None,
     waveforms: WaveformBridge | None = None,
+    rehearsal_mode: bool = False,
 ) -> ThreadingHTTPServer:
-    handler = type('ConfiguredShowcoHandler', (ShowcoHandler,), {})
+    handler = type(
+        'ConfiguredShowcoHandler', (ShowcoHandler,), {'rehearsal_mode': rehearsal_mode}
+    )
     recs_client = recs or RecsClient()
     streamo_client = (streamo or StreamoClient()) if streamo_enabled else None
     streamo_restart_action = streamo_restart or (

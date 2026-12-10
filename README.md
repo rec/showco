@@ -79,6 +79,19 @@ music. Closing credits run for six seconds, including a two-second black
 interval. Rehearsal musicians are saved in `.showco-rehearsal/musicians.json`
 in the checkout and survive a server restart.
 
+To keep rehearsal running as the showCo user service, run this from the checkout:
+
+```bash
+uv run --locked showco run install-service --root .. --rehearsal
+uv run --locked showco run service-status showco
+```
+
+Reccy installs the same showCo service in rehearsal mode, using a LaunchAgent on
+macOS or a systemd user unit on Linux. Rehearsal defaults to loopback on port
+17352 and labels the operator UI **Rehearsal**. On a provisioned Pi, installing
+the service without `--rehearsal` selects live operation again. Use the usual
+provisioned arguments when returning to live operation.
+
 ## Documentation
 
 - [Operations and deployment](doc/README.md)

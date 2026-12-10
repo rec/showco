@@ -132,6 +132,7 @@ def run_web_ui(options: WebUiOptions) -> int:
             recovery_restart=rehearsal.restart_service,
             soundcheck_disk_identity=lambda path: path,
             waveforms=rehearsal.RehearsalWaveformBridge(),
+            rehearsal_mode=True,
         )
         print(f'showco rehearsal listening on http://{options.host}:{options.port}')
     else:

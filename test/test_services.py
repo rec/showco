@@ -118,6 +118,72 @@ class ServicesTests(unittest.TestCase):
 
         self.assertEqual(result, 0)
 
+    def test_rehearsal_installs_the_usual_showco_service_on_mac_and_linux(self) -> None:
+        for platform in (Platform.macos, Platform.linux):
+            with self.subTest(platform=platform):
+                controller = mock.Mock()
+                controller.status.return_value = StatusResult(
+                    installed=True, running=True
+                )
+                with (
+                    mock.patch.object(
+                        services.paths, 'current_platform', return_value=platform
+                    ),
+                    mock.patch.object(
+                        services.controller,
+                        'ServiceController',
+                        return_value=controller,
+                    ) as make_controller,
+                    mock.patch.object(
+                        services.machine_role, 'require_target_machine'
+                    ) as guard,
+                ):
+                    result = services.install_main(
+                        [
+                            '--root',
+                            '/srv/show-projects',
+                            '--rehearsal',
+                            '--setup',
+                            '/music/one',
+                            '--setup',
+                            '/music/two',
+                        ]
+                    )
+
+                self.assertEqual(result, 0)
+                self.assertEqual(make_controller.call_args.args[0].name, 'showco')
+                guard.assert_not_called()
+                self.assertEqual(
+                    controller.install.call_args.args[0].argv,
+                    [
+                        'run',
+                        '--host',
+                        '127.0.0.1',
+                        '--port',
+                        '17352',
+                        '--gui',
+                        str(services.gui_schema.DEFAULT_GUI_PATH),
+                        '--setup',
+                        '/music/one',
+                        '--setup',
+                        '/music/two',
+                        '--rehearsal',
+                    ],
+                )
+                action = (
+                    mock.call.stop()
+                    if platform == Platform.macos
+                    else mock.call.restart()
+                )
+                calls = controller.mock_calls
+                install = next(c for c in calls if c[0] == 'install')
+                expected = (
+                    [action, install]
+                    if platform == Platform.macos
+                    else [install, action]
+                )
+                controller.assert_has_calls(expected)
+
     def test_invalid_gui_does_not_install_service(self) -> None:
         with TemporaryDirectory() as directory:
             path = Path(directory) / 'gui.toml'

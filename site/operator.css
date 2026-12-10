@@ -9,6 +9,7 @@ nav { display: flex; gap: .45rem; border-bottom: 1px solid #414a59; }
 nav a { padding: .65rem 1.25rem; text-decoration: none; }
 a { color: #a7ceff; }
 nav a[aria-current] { border-bottom: .2rem solid #a7ceff; color: #fff; }
+.rehearsal-label { margin-inline-start: auto; align-self: center; color: #ffce9d; font-weight: 650; }
 main { padding-top: 1rem; }
 button, select, input {
   font: inherit;

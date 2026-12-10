@@ -1,16 +1,16 @@
 from __future__ import annotations
 
-import argparse
 import sys
 from collections.abc import Callable
 from pathlib import Path
 from subprocess import CompletedProcess, SubprocessError, run
-from typing import ClassVar, Literal
+from typing import Annotated, ClassVar, Literal
 
-from pydantic import BaseModel
+import tyro
+from pydantic import BaseModel, Field
 from reccy import reccy
 from reccy.services import controller, paths, spec
-from reccy.services.models import DaemonMetadata, ServiceSpec, StatusResult
+from reccy.services.models import DaemonMetadata, Platform, ServiceSpec, StatusResult
 from streamo.config import STREAMO_SERVICE
 
 from ..deployment import machine_role
@@ -38,6 +38,26 @@ class RecsDaemonStatus(BaseModel, frozen=True):
     gui_ipc_error: str | None = None
 
 
+class InstallServiceOptions(BaseModel, frozen=True):
+    root: Path
+    host: str | None = None
+    port: int = 17_352
+    mixers_config: Path | None = None
+    gui: Path = gui_schema.DEFAULT_GUI_PATH
+    streamo_enabled: bool = False
+    lyte_enabled: bool = False
+    audio: Annotated[list[Path], tyro.conf.UseAppendAction] = Field(
+        default_factory=list
+    )
+    setup: Annotated[list[Path], tyro.conf.UseAppendAction] = Field(
+        default_factory=list
+    )
+    teardown: Annotated[list[Path], tyro.conf.UseAppendAction] = Field(
+        default_factory=list
+    )
+    rehearsal: bool = False
+
+
 STATUS_MODELS = {'recs': RecsDaemonStatus}
 STATUS_ERROR_ATTRIBUTES = {'recs': 'gui_ipc_error'}
 STATUS_ERROR_LABELS = {'recs': 'GUI IPC error'}
@@ -45,7 +65,7 @@ STATUS_ERROR_LABELS = {'recs': 'GUI IPC error'}
 
 def install_showco_service(
     root: Path,
-    host: str = '0.0.0.0',
+    host: str | None = None,
     port: int = 17_352,
     mixers_config: Path | None = None,
     gui: Path = gui_schema.DEFAULT_GUI_PATH,
@@ -54,25 +74,44 @@ def install_showco_service(
     audio: list[Path] | None = None,
     setup: list[Path] | None = None,
     teardown: list[Path] | None = None,
+    rehearsal: bool = False,
 ) -> int:
     gui_schema.load_gui(gui)
-    daemon = ShowcoDaemon(platform=paths.current_platform())
-    daemon.install_service(
-        [
-            'run',
-            *showco_args(
-                host,
-                port,
-                mixers_config,
-                streamo_enabled,
-                lyte_enabled,
-                gui,
-                audio,
-                setup,
-                teardown,
-            ),
-        ]
-    )
+    arguments = [
+        'run',
+        *showco_args(
+            host or ('127.0.0.1' if rehearsal else '0.0.0.0'),
+            port,
+            mixers_config,
+            streamo_enabled,
+            lyte_enabled,
+            gui,
+            audio,
+            setup,
+            teardown,
+        ),
+    ]
+    if rehearsal:
+        arguments.append('--rehearsal')
+    platform = paths.current_platform()
+    daemon = ShowcoDaemon(platform=platform)
+    running = daemon.service_status().running is True
+    unload = running and platform == Platform.macos
+    if unload:
+        daemon.stop_service()
+    try:
+        daemon.install_service(arguments)
+    except (OSError, SubprocessError, ValueError, KeyboardInterrupt) as error:
+        if unload:
+            try:
+                daemon.start_service()
+            except (OSError, SubprocessError, ValueError) as restart_error:
+                error.add_note(
+                    f'Cannot restart previous showCo service: {restart_error}'
+                )
+        raise
+    if running and platform == Platform.linux:
+        daemon.restart_service()
     result = daemon.service_status()
     controller.print_service_status('showco', result)
     return 0 if result.installed else 1
@@ -174,39 +213,34 @@ def service_registry(
 
 
 def install_main(argv: list[str] | None = None) -> int:
-    machine_role.require_target_machine('showco run install-service')
-    parser = argparse.ArgumentParser(
+    options = tyro.cli(
+        InstallServiceOptions,
+        args=argv,
         prog='showco run install-service',
         description='Install or refresh the showCo user service',
     )
-    parser.add_argument('--host', default='0.0.0.0')
-    parser.add_argument('--port', default=17_352, type=int)
-    parser.add_argument('--mixers-config', type=Path)
-    parser.add_argument('--gui', type=Path, default=gui_schema.DEFAULT_GUI_PATH)
-    parser.add_argument('--streamo-enabled', action='store_true')
-    parser.add_argument('--lyte-enabled', action='store_true')
-    parser.add_argument('--root', required=True, type=Path)
-    for name in ['audio', 'setup', 'teardown']:
-        parser.add_argument(f'--{name}', action='append', type=Path)
-    args = parser.parse_args(argv)
+    if not options.rehearsal:
+        machine_role.require_target_machine('showco run install-service')
     return install_showco_service(
-        host=args.host,
-        port=args.port,
-        mixers_config=args.mixers_config,
-        gui=args.gui,
-        streamo_enabled=args.streamo_enabled,
-        lyte_enabled=args.lyte_enabled,
-        root=args.root,
-        audio=args.audio,
-        setup=args.setup,
-        teardown=args.teardown,
+        host=options.host,
+        port=options.port,
+        mixers_config=options.mixers_config,
+        gui=options.gui,
+        streamo_enabled=options.streamo_enabled,
+        lyte_enabled=options.lyte_enabled,
+        root=options.root,
+        audio=options.audio,
+        setup=options.setup,
+        teardown=options.teardown,
+        rehearsal=options.rehearsal,
     )
 
 
 def status_main(argv: list[str] | None = None) -> int:
-    machine_role.require_target_machine('showco run service-status')
     arguments = sys.argv[1:] if argv is None else argv
     if not arguments or arguments[:1] in (['-h'], ['--help']):
         print('Usage: showco run service-status {lyte,recs,showco,streamo} ...')
         return 0
+    if arguments != ['showco']:
+        machine_role.require_target_machine('showco run service-status')
     return service_registry().report_status(arguments)

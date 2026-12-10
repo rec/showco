@@ -18,6 +18,15 @@ def test_main_keeps_actions_available_without_status() -> None:
     assert 'Diagnostics' not in html
     assert 'id="levels"' in html
     assert 'id="device"' not in html
+    assert 'Rehearsal' not in html
+
+
+def test_rehearsal_is_labeled_on_both_operator_tabs() -> None:
+    for people in (False, True):
+        html = views.operator_page(people, None, rehearsal_mode=True).split(
+            '<script>', 1
+        )[0]
+        assert '>Rehearsal</span>' in html
 
 
 def test_people_lists_rehearsal_musicians_after_restart(tmp_path: Path) -> None:
