@@ -43,7 +43,7 @@ button:disabled, option[data-offline] { color: #9da2ac; }
 .channel-row input, .channel-row button { min-width: 0; min-height: 1.1rem; height: 1.1rem; padding: 0 .16rem; border-radius: .2rem; }
 .channel-row button { font-weight: 650; }
 .channel-row button[aria-pressed="true"] { background: #d37836; color: #140c06; border-color: #ffce9d; }
-.channel-row button:disabled { opacity: .6; cursor: default; }
+.channel-row button:disabled { visibility: hidden; }
 .people-device h2 { margin: .18rem 0 .1rem; font-size: .84rem; }
 #musician-profile { display: flex; flex-direction: column; gap: .55rem; }
 #musician-profile label { display: flex; flex-direction: column; gap: .2rem; }
