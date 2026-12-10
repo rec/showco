@@ -82,7 +82,7 @@
         }
       }
       persist();
-      results.textContent = result.message;
+      results.textContent = edit.fields.action === 'people-profile' ? '' : result.message;
     } catch (error) {
       failed.add(edit);
       results.textContent = `${error.message}. Your edit is still in this browser.`;
