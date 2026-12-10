@@ -157,18 +157,18 @@ class People:
     ) -> models.ActionResult:
         key = form.get('musician', '')
         previous = state.musicians.get(key)
-        values: dict[str, object] = previous.model_dump() if previous else {'name': key}
-        name = form.get(
-            'name', previous.display_name or previous.name if previous else ''
-        ).strip()
+        if previous is None:
+            raise ValueError(f'Unknown musician: {key}')
+        values: dict[str, object] = previous.model_dump()
+        name = form.get('name', key).strip()
         if not name:
             raise ValueError('Enter a musician name')
         if any(
-            m.name != key and (m.display_name or m.name).casefold() == name.casefold()
+            m.name != key and m.name.casefold() == name.casefold()
             for m in state.musicians.values()
         ):
             raise ValueError(f'Musician already exists: {name}')
-        values['display_name'] = name
+        values['name'] = name
         if 'who' in form:
             values['who'] = form['who']
         if 'instruments' in form:
@@ -180,8 +180,8 @@ class People:
                 )
             )
         musician = Musician.model_validate(values)
-        result = self.recs.save_musician_profile(musician, new=previous is None)
-        if result.ok and 'name' in form:
+        result = self.recs.save_musician_profile(musician, previous_name=key)
+        if result.ok and name != key:
             for device in state.devices:
                 for track in device.tracks:
                     if track.musician == key:
@@ -208,16 +208,15 @@ class People:
                 (
                     m
                     for m in state.musicians.values()
-                    if (m.display_name or m.name).casefold() == name.casefold()
+                    if m.name.casefold() == name.casefold()
                 ),
                 None,
             )
             if musician is None:
-                musician = Musician(name=form.get('musician', ''), display_name=name)
-                if not (
-                    created := self.recs.save_musician_profile(musician, new=True)
-                ).ok:
+                musician = Musician(name=name)
+                if not (created := self.recs.save_musician_profile(musician)).ok:
                     return created
+            name = musician.name
             result = self.recs.assign_musician(
                 device.source, track.channels, musician.name, instrument, operator=True
             )

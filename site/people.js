@@ -63,6 +63,24 @@
       const result = await response.json();
       if (!result.ok) throw Error(result.message);
       if (drafts[key] === edit) delete drafts[key];
+      if (edit.fields.action === 'people-profile' && 'name' in edit.fields) {
+        const previous = edit.fields.musician;
+        const name = edit.fields.name.trim();
+        if (previous !== name) {
+          if (selected === previous) selected = name;
+          for (const [draftKey, pendingEdit] of Object.entries(drafts)) {
+            const fields = pendingEdit.fields;
+            if (fields.action === 'people-assign' && fields.name === previous) {
+              fields.name = name;
+            }
+            if (fields.action === 'people-profile' && fields.musician === previous) {
+              fields.musician = name;
+              delete drafts[draftKey];
+              drafts[`profile:${name}:${draftKey.split(':').at(-1)}`] = pendingEdit;
+            }
+          }
+        }
+      }
       persist();
       results.textContent = result.message;
     } catch (error) {
@@ -81,13 +99,9 @@
     flush();
   }
 
-  function display(musician) {
-    return musician?.display_name || musician?.name || '';
-  }
-
   function findMusician(name) {
     return Object.values(state.musicians).find(
-      m => display(m).toLowerCase() === name.trim().toLowerCase()
+      m => m.name.toLowerCase() === name.trim().toLowerCase()
     );
   }
 
@@ -98,16 +112,16 @@
     list.replaceChildren(...values.map(value => new Option(value)));
   }
 
-  function loadProfile(id, name) {
-    selected = id;
-    const musician = state.musicians[id];
+  function loadProfile(name) {
+    selected = name;
+    const musician = Object.hasOwn(state.musicians, name) ? state.musicians[name] : null;
     for (const [field, input] of Object.entries(profile)) {
-      input.disabled = !id;
-      const saved = field === 'name' ? display(musician) || name
+      input.disabled = !name;
+      const saved = field === 'name' ? name
         : field === 'instruments' ? (musician?.instruments || []).join('\n')
         : musician?.who || '';
       if (document.activeElement !== input) {
-        input.value = drafts[`profile:${id}:${field}`]?.fields[field] ?? saved;
+        input.value = drafts[`profile:${name}:${field}`]?.fields[field] ?? saved;
       }
     }
   }
@@ -116,7 +130,6 @@
     input.addEventListener('input', () => {
       if (!selected) return;
       const fields = {action: 'people-profile', musician: selected, [field]: input.value};
-      if (field !== 'name' && !state.musicians[selected]) fields.name = profile.name.value;
       draft(`profile:${selected}:${field}`, fields);
     });
     input.addEventListener('blur', () => finish(`profile:${selected}:${field}`));
@@ -137,11 +150,6 @@
     button.title = label;
     button.setAttribute('aria-label', label);
     return button;
-  }
-
-  function newMusicianId() {
-    const bytes = crypto.getRandomValues(new Uint8Array(12));
-    return 'new-' + Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
   }
 
   function makeRow(device, track, index) {
@@ -167,20 +175,18 @@
     function select() {
       const text = musician.value.trim();
       const existing = findMusician(text);
-      const id = text ? existing?.name || drafts[key]?.fields.musician ||
-        newMusicianId() : '';
+      const name = existing?.name || text;
       options(instruments, existing?.instruments || []);
-      loadProfile(id, text);
-      return id;
+      loadProfile(name);
+      return name;
     }
     for (const input of [musician, instrument]) {
       input.addEventListener('focus', select);
       input.addEventListener('input', () => {
         if (input === musician) instrument.value = '';
-        const id = select();
+        const name = select();
         draft(key, {
-          ...fields, action: 'people-assign', musician: id,
-          name: musician.value, instrument: instrument.value,
+          ...fields, action: 'people-assign', name, instrument: instrument.value,
         });
       });
       input.addEventListener('blur', () => finish(key));
@@ -215,7 +221,7 @@
         return section;
       }));
     }
-    options(musicianOptions, Object.values(state.musicians).map(display).sort());
+    options(musicianOptions, Object.keys(state.musicians).sort());
     for (const device of state.devices) {
       for (const track of device.tracks) {
         const key = `${device.source}:${track.channels.join(',')}`;
@@ -233,7 +239,7 @@
         entry.musician.disabled = entry.instrument.disabled = !device.online || !!state.error;
         const pending = drafts[key]?.fields;
         if (document.activeElement !== entry.musician) {
-          entry.musician.value = pending?.name ?? display(state.musicians[track.musician]);
+          entry.musician.value = pending?.name ?? track.musician;
         }
         if (document.activeElement !== entry.instrument) {
           entry.instrument.value = pending?.instrument ?? track.instrument;
@@ -241,7 +247,7 @@
         options(entry.instruments, findMusician(entry.musician.value)?.instruments || []);
       }
     }
-    if (selected && state.musicians[selected]) loadProfile(selected, '');
+    if (selected && Object.hasOwn(state.musicians, selected)) loadProfile(selected);
     if (state.error) results.textContent = state.error;
   }
 

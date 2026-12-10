@@ -18,7 +18,9 @@ from recs.base.waveform import (
 from recs.musicians import (
     MusicianAssignments,
     SourceMusician,
+    name_keyed_musicians,
     remove_assignment,
+    rename_assignments,
     replace_assignment,
 )
 
@@ -76,6 +78,12 @@ class RehearsalRecsClient(RecsClient):
                 self.rehearsal_tracks = tracks.x18
                 self.rehearsal_track_names = tracks.names
                 self.channel_musicians = tracks.assignments
+        profiles, self.channel_musicians = name_keyed_musicians(
+            self.rehearsal_musicians, self.channel_musicians
+        )
+        if profiles != self.rehearsal_musicians:
+            self._save_tracks()
+            self._save_musicians(profiles)
         self.rehearsal_attributes: dict[str, object] = {
             'recording.longest_file_time': 0.0,
             'recording.record_everything': False,
@@ -176,8 +184,7 @@ class RehearsalRecsClient(RecsClient):
             return models.ActionResult(
                 ok=False, message='Choose a mono track or stereo pair'
             )
-        display = musician.display_name or name
-        label = f'{display} · {instrument}' if instrument else display
+        label = f'{name} · {instrument}' if instrument else name
         if operator:
             label = f'{"-".join(str(c) for c in channels)} · {label}'
         result = self.set_track_name(
@@ -198,7 +205,7 @@ class RehearsalRecsClient(RecsClient):
                 updated = musician.model_copy(
                     update={'instruments': [*musician.instruments, instrument]}
                 )
-                self.save_musician_profile(updated, new=False)
+                self.save_musician_profile(updated, previous_name=name)
         return result
 
     def unassign_musician(
@@ -208,35 +215,41 @@ class RehearsalRecsClient(RecsClient):
         return self.set_track_name(source, str(channels[0]), '', None)
 
     def save_musician_profile(
-        self, musician: Musician, *, new: bool
+        self, musician: Musician, *, previous_name: str | None = None
     ) -> models.ActionResult:
         name = musician.name
-        previous = self.rehearsal_musicians.get(name)
-        if previous is not None and musician.display_name != previous.display_name:
-            old_display = previous.display_name or name
-            display = musician.display_name or name
+        updated = dict(self.rehearsal_musicians)
+        if previous_name is not None and previous_name != name:
             for source, assignments in self.channel_musicians.items():
                 names = self.rehearsal_track_names.get(source, {})
                 for assignment in assignments:
-                    if assignment.musician == name:
+                    if assignment.musician == previous_name:
                         track = track_name(
                             self.rehearsal_track_names, source, assignment.channels[0]
                         )
-                        if track and old_display in track:
-                            names[track.replace(old_display, display, 1)] = names.pop(
-                                track
-                            )
+                        instrument = assignment.instrument
+                        suffix = f' · {instrument}' if instrument else ''
+                        old_label = previous_name + suffix
+                        if track == old_label or track.endswith(f' · {old_label}'):
+                            new_label = track.removesuffix(old_label) + name + suffix
+                            names[new_label] = names.pop(track)
+            self.channel_musicians = rename_assignments(
+                self.channel_musicians, {previous_name: name}
+            )
             self._save_tracks()
-        updated = self.rehearsal_musicians | {name: musician}
+            del updated[previous_name]
+        updated[name] = musician
+        self._save_musicians(updated)
+        return models.ActionResult(ok=True, message=f'Rehearsal saved musician {name}')
+
+    def _save_musicians(self, musicians: dict[str, Musician]) -> None:
         if self.musicians_path is not None:
             settings.write_text_atomically(
                 self.musicians_path,
-                MUSICIANS.dump_json(updated, indent=2).decode() + '\n',
+                MUSICIANS.dump_json(musicians, indent=2, exclude_defaults=True).decode()
+                + '\n',
             )
-        self.rehearsal_musicians = updated
-        return models.ActionResult(
-            ok=True, message=f'rehearsal recs saved musician {name}'
-        )
+        self.rehearsal_musicians = musicians
 
     def add_musician(
         self,
@@ -274,7 +287,7 @@ class RehearsalRecsClient(RecsClient):
                     'links': links,
                 }
             ),
-            new=False,
+            previous_name=name,
         )
 
     def _save_rehearsal_musician(
@@ -292,7 +305,7 @@ class RehearsalRecsClient(RecsClient):
             public_keys=public_keys,
             links=links,
         )
-        return self.save_musician_profile(musician, new=True)
+        return self.save_musician_profile(musician)
 
     def _save_tracks(self) -> None:
         if self.tracks_path is not None:

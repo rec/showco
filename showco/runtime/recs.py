@@ -156,17 +156,17 @@ class RecsClient:
         )
 
     def save_musician_profile(
-        self, musician: Musician, *, new: bool
+        self, musician: Musician, *, previous_name: str | None = None
     ) -> models.ActionResult:
-        if new:
+        if previous_name is None:
             return self._save_musician(
                 'add_musician', {'musician': musician.model_dump(mode='json')}
             )
         result = self._save_musician(
             'edit_musician',
             {
-                'name': musician.name,
-                'display_name': musician.display_name,
+                'name': previous_name,
+                'new_name': musician.name,
                 'who': musician.who,
                 'instruments': musician.instruments,
             },

@@ -60,7 +60,6 @@ def test_people_controls_and_assignments_survive_rehearsal_restart(
             'action': 'people-assign',
             'source': 'X18',
             'channels': '1,2',
-            'musician': 'sara',
             'name': 'Sara',
             'instrument': 'Synth',
         }
@@ -68,7 +67,7 @@ def test_people_controls_and_assignments_survive_rehearsal_restart(
     assert editor.act(
         {
             'action': 'people-profile',
-            'musician': 'sara',
+            'musician': 'Sara',
             'name': 'Sara A.',
             'who': 'Performer',
             'instruments': 'Synth; Piano, Voice\nKeys',
@@ -81,16 +80,33 @@ def test_people_controls_and_assignments_survive_rehearsal_restart(
         restarted_recs, DeviceInventory([], None), lambda: nullcontext(restarted_osc)
     )
     status = editor.status()
-    assert status.musicians['sara'].display_name == 'Sara A.'
-    assert status.musicians['sara'].who == 'Performer'
-    assert status.musicians['sara'].instruments == ['Synth', 'Piano', 'Voice', 'Keys']
+    assert set(status.musicians) == {'Sara A.'}
+    assert status.musicians['Sara A.'].who == 'Performer'
+    assert status.musicians['Sara A.'].instruments == [
+        'Synth',
+        'Piano',
+        'Voice',
+        'Keys',
+    ]
     first = status.devices[0].tracks[0]
     assert first.channels == [1, 2]
     assert first.muted is True
-    assert first.musician == 'sara'
+    assert first.musician == 'Sara A.'
     assert first.instrument == 'Synth'
     assert status.devices[1].tracks[4].channels == [5, 6]
     assert not status.devices[1].tracks[4].stereo_editable
+
+
+def test_rehearsal_converts_saved_musician_keys_and_assignments(tmp_path: Path) -> None:
+    path = tmp_path / 'musicians.json'
+    path.write_text('{"new-a11ce":{"name":"new-a11ce","display_name":"Alice Lee"}}')
+    (tmp_path / 'tracks.json').write_text(
+        '{"x18":[[1]],"assignments":{"X18":[{"musician":"new-a11ce","channels":[1]}]}}'
+    )
+    rehearsal.RehearsalRecsClient(path)
+    restarted = rehearsal.RehearsalRecsClient(path)
+    assert set(restarted.musicians()) == {'Alice Lee'}
+    assert restarted.status().channel_musicians['X18'][0].musician == 'Alice Lee'
 
 
 def test_shutdown_reports_recording_stopped_after_recs_confirms() -> None:
