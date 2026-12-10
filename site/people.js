@@ -10,6 +10,11 @@
   };
   const storageKey = 'showco-people-drafts:' + layout.dataset.rehearsal;
   const rows = new Map();
+  const peaks = subscribePeaks((source, channels) => {
+    for (const entry of rows.values()) {
+      if (entry.source === source) showSignal(entry, channels);
+    }
+  });
   let state;
   let selected = '';
   let signature = '';
@@ -152,12 +157,31 @@
     return button;
   }
 
+  function showSignal(entry, channels) {
+    let peak = null;
+    if (entry.online) {
+      for (const channel of entry.track.channels) {
+        const value = channels?.get(channel)?.peak;
+        if (value != null) peak = Math.max(peak ?? 0, value);
+      }
+    }
+    const db = peakDb(peak);
+    entry.dot.dataset.signal = db >= peakScale.orange ? 'orange'
+      : db >= peakScale.yellow ? 'yellow' : peak > 0 ? 'green' : 'off';
+    const value = peakText(peak);
+    entry.dot.title = value;
+    entry.dot.setAttribute('aria-label', `Input peak: ${value}`);
+  }
+
   function makeRow(device, track, index) {
     const key = `${device.source}:${track.channels.join(',')}`;
     const fields = {source: device.source, channels: track.channels.join(',')};
     const row = document.createElement('div');
     row.className = 'channel-row';
     row.toggleAttribute('data-stereo-row', track.channels.length === 2);
+    const dot = document.createElement('span');
+    dot.className = 'channel-signal';
+    dot.setAttribute('role', 'img');
     const number = document.createElement('span');
     number.className = 'channel-label';
     number.textContent = track.channels.join('–');
@@ -168,9 +192,10 @@
     instruments.id = `instruments-${index}`;
     const musician = makeInput('musician-options', `${identity} musician`);
     const instrument = makeInput(instruments.id, `${identity} instrument`);
-    const entry = {musician, instrument, instruments, mute, stereo, track, online: device.online};
+    const entry = {musician, instrument, instruments, mute, stereo, dot, track,
+      source: device.source, online: device.online};
     rows.set(key, entry);
-    row.append(number, mute, stereo, musician, instrument, instruments);
+    row.append(dot, number, mute, stereo, musician, instrument, instruments);
 
     function select() {
       const text = musician.value.trim();
@@ -228,6 +253,8 @@
         const entry = rows.get(key);
         if (!entry) continue;
         entry.track = track;
+        entry.online = device.online;
+        showSignal(entry, peaks.get(device.source));
         const pendingMute = drafts[`mute:${key}`];
         const pendingStereo = drafts[`stereo:${key}`];
         entry.mute.disabled = !device.online || track.muted === null ||

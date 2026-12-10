@@ -35,6 +35,7 @@ def operator_page(
         rehearsal_mode=rehearsal_mode,
         theme='light' if light_mode else 'dark',
         style=site_file('operator.css'),
+        peaks=site_file('peaks.js'),
         script=site_file('people.js' if people else 'operator.js'),
     )
 
