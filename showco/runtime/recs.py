@@ -51,6 +51,7 @@ class RecsClient:
             file_size=recs_channels._float(totals.get('file_size')),
             file_count=_int(totals.get('file_count')),
             channels=recs_channels.channel_levels(rows),
+            channel_musicians=snapshot.channel_musicians,
             devices=snapshot.devices,
             missing_audio_inputs=snapshot.missing_audio_inputs,
             offline_sources=list(
@@ -127,7 +128,13 @@ class RecsClient:
             return models.ActionResult(ok=False, message='recs sent invalid musician')
 
     def assign_musician(
-        self, source: str, channels: list[int], name: str, instrument: str
+        self,
+        source: str,
+        channels: list[int],
+        name: str,
+        instrument: str,
+        *,
+        operator: bool = False,
     ) -> models.ActionResult:
         response = self._control_command(
             'assign_musician',
@@ -136,6 +143,7 @@ class RecsClient:
                 'channels': channels,
                 'name': name,
                 'track_name': f'{name} · {instrument}' if instrument else True,
+                **({'instrument': instrument} if operator else {}),
             },
         )
         if isinstance(response, models.ActionResult):
@@ -145,6 +153,44 @@ class RecsClient:
             return models.ActionResult(ok=True, message='Musician assigned')
         return models.ActionResult(
             ok=False, message='recs did not confirm the assignment'
+        )
+
+    def save_musician_profile(
+        self, musician: Musician, *, new: bool
+    ) -> models.ActionResult:
+        if new:
+            return self._save_musician(
+                'add_musician', {'musician': musician.model_dump(mode='json')}
+            )
+        result = self._save_musician(
+            'edit_musician',
+            {
+                'name': musician.name,
+                'display_name': musician.display_name,
+                'who': musician.who,
+                'instruments': musician.instruments,
+            },
+        )
+        if result.ok:
+            self.snapshot_client.invalidate()
+        return result
+
+    def unassign_musician(
+        self, source: str, channels: list[int], name: str
+    ) -> models.ActionResult:
+        response = self._control_command(
+            'remove_musician', {'source': source, 'channels': channels, 'name': name}
+        )
+        if isinstance(response, models.ActionResult):
+            return response
+        if (
+            isinstance(response, dict)
+            and response.get('type') == 'musician_assignment_removed'
+        ):
+            self.snapshot_client.invalidate()
+            return models.ActionResult(ok=True, message='Musician unassigned')
+        return models.ActionResult(
+            ok=False, message='recs did not confirm the unassignment'
         )
 
     def add_musician(

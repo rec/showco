@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 from pydantic import BaseModel, Field, computed_field
+from recs.musicians import MusicianAssignments
 
 
 class ActionResult(BaseModel, frozen=True):
@@ -104,6 +105,7 @@ class RecsStatus(BaseModel, frozen=True):
     file_size: float | None = None
     file_count: int | None = None
     channels: list[ChannelLevel] = Field(default_factory=list)
+    channel_musicians: MusicianAssignments = Field(default_factory=dict)
     devices: list[AudioDevice] = Field(default_factory=list)
     offline_sources: list[str] = Field(default_factory=list)
     missing_audio_inputs: list[str] = Field(default_factory=list)

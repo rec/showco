@@ -26,17 +26,14 @@ def site_file(name: str) -> str:
 
 def operator_page(
     people: bool,
-    musicians: Mapping[str, object] | models.ActionResult | None,
     *,
     rehearsal_mode: bool = False,
 ) -> str:
     return GUI_TEMPLATES.get_template('operator.html.j2').render(
         tab='People' if people else 'Main',
         rehearsal_mode=rehearsal_mode,
-        musicians=sorted(musicians) if isinstance(musicians, Mapping) else [],
-        error=musicians.message if isinstance(musicians, models.ActionResult) else '',
         style=site_file('operator.css'),
-        script=site_file('operator.js'),
+        script=site_file('people.js' if people else 'operator.js'),
     )
 
 

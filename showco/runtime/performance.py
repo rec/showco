@@ -34,6 +34,10 @@ class PerformanceLock:
 
 
 PROTECTED_ACTIONS = {
+    'people-assign',
+    'people-mute',
+    'people-profile',
+    'people-stereo',
     'setlist-save',
     'lighting-save',
     'soundcheck-begin',

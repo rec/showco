@@ -3,11 +3,9 @@
   const main = document.querySelector('.show-buttons');
   const stop = main?.querySelector('[value=show-stop]');
   const live = document.getElementById('live-status');
-  const device = document.getElementById('device');
   const levels = document.getElementById('levels');
   let state;
   let submission = 0;
-  let renderPeople = () => {};
   let renderMeters = () => {};
 
   function action(fields) {
@@ -34,97 +32,6 @@
       event.preventDefault();
       if (event.submitter) action({action: event.submitter.value});
     });
-  }
-
-  if (device) {
-    const tracks = document.getElementById('track');
-    const status = document.getElementById('device-status');
-    const assignment = document.getElementById('assignment');
-    const musician = document.getElementById('musician');
-    const instrument = document.getElementById('instrument');
-    const stereo = assignment.querySelector('[value=stereo]');
-    let deviceSignature = '';
-    let layoutSignature = '';
-    let knownDevices = {};
-    let availableTracks = [];
-    let source;
-
-    function updateStereo() {
-      const channels = tracks.value.split(',').map(Number);
-      stereo.textContent = channels.length === 2 ? 'Split stereo pair' : 'Join stereo pair';
-      stereo.disabled = channels.length !== 2 && !availableTracks.some(
-        track => track.channels.length === 1 && track.channels[0] === channels[0] + 1
-      );
-    }
-
-    renderPeople = () => {
-      if (state) knownDevices = state.people_devices;
-      const devices = state ? knownDevices : Object.fromEntries(
-        Object.entries(knownDevices).map(([name, value]) => [
-          name, value && {...value, online: false},
-        ])
-      );
-      if (devices && JSON.stringify(devices) !== deviceSignature) {
-        deviceSignature = JSON.stringify(devices);
-        const selected = device.value;
-        device.replaceChildren(...Object.entries(devices).map(([name, value]) => {
-          const option = new Option(value?.online ? name : `${name} (offline)`, name);
-          option.toggleAttribute('data-offline', !value?.online);
-          return option;
-        }));
-        if (Object.hasOwn(devices, selected)) device.value = selected;
-      }
-      const selected = devices?.[device.value];
-      source = selected?.online ? selected.name : undefined;
-      availableTracks = source
-        ? state.recs.channels.filter(track => track.source_key === source)
-        : [];
-      const message = !state ? 'Input status unavailable'
-        : !device.value ? 'No input devices configured'
-        : !selected?.online ? 'Offline'
-        : `${selected.channels} inputs online`;
-      if (status.textContent !== message) status.textContent = message;
-      assignment.hidden = !availableTracks.length;
-      const signature = JSON.stringify([device.value, selected?.channels, source,
-        availableTracks.map(track => [track.channels, track.name])]);
-      if (signature === layoutSignature) return;
-      layoutSignature = signature;
-      const previousTrack = tracks.value;
-      tracks.replaceChildren(...availableTracks.map(track => new Option(
-        `${track.channels.join('–')} · ${track.name}`, track.channels.join(',')
-      )));
-      if (availableTracks.some(track => track.channels.join(',') === previousTrack)) {
-        tracks.value = previousTrack;
-      }
-      updateStereo();
-    };
-
-    device.addEventListener('change', renderPeople);
-    tracks.addEventListener('change', updateStereo);
-    assignment.addEventListener('submit', event => {
-      event.preventDefault();
-      if (source && tracks.value) action({
-        action: 'recs-musician-assign', source, channels: tracks.value,
-        name: musician.value, instrument: instrument.value,
-      });
-    });
-    stereo.addEventListener('click', () => {
-      if (!source || !tracks.value) return;
-      action({action: 'recs-set-stereo', device: source, channels: tracks.value});
-    });
-    document.getElementById('new-musician').addEventListener('submit', event => {
-      event.preventDefault();
-      const form = event.target;
-      const name = new FormData(form).get('name').trim();
-      if (!name) return;
-      action({action: 'recs-musician-add', name}).then(ok => {
-        if (!ok) return;
-        musician.add(new Option(name, name, false, true));
-        form.reset();
-        form.closest('details').open = false;
-      });
-    });
-
   }
 
   if (levels) {
@@ -246,7 +153,6 @@
       }
     }).finally(() => {
       setTimeout(poll, 500);
-      renderPeople();
       renderMeters();
     });
   }

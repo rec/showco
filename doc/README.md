@@ -27,8 +27,14 @@ the show controls keep the current session running until shutdown.
 
 **Main** shows one row per device, with a vertical peak meter for each physical
 input. A device you have seen before shows its last known layout while offline.
-Open **People** to assign a saved or new musician and instrument to a track
-and to join or split stereo pairs.
+Open **People** to edit the X18 and Flow 8 track assignments. The Musician and
+Instrument fields suggest saved values and accept new ones. Selecting or typing
+a musician opens that person's profile. Edits save when you leave a field, and
+the browser keeps drafts for saves interrupted by closing the page.
+
+**M** updates mixer mute only. **S** links or splits supported mixer pairs
+and updates the equivalent recs tracks. Fixed pairs and controls whose state
+showCo cannot verify are read-only.
 
 Silence filtering can pause file growth. Performance Lock applies to protected
 maintenance actions. The three Main controls remain available during a show.

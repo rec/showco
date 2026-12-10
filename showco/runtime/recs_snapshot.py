@@ -7,14 +7,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import TypeIs
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from reccy.protocol import rpc
+from recs.musicians import MusicianAssignments
 
 from . import models
 from .recs_control import RecsControlClient
 
 STATUS_SNAPSHOT_CACHE_SECONDS = 1.0
 STATUS_SNAPSHOT_TIMEOUT_SECONDS = 0.25
+MUSICIAN_ASSIGNMENTS = TypeAdapter(MusicianAssignments)
 
 
 class SnapshotStatus(BaseModel, frozen=True):
@@ -26,6 +28,7 @@ class SnapshotStatus(BaseModel, frozen=True):
     session_directory: str | None = None
     instance_token: str | None = None
     rows: list[dict[str, object]] = Field(default_factory=list)
+    channel_musicians: MusicianAssignments = Field(default_factory=dict)
     devices: list[models.AudioDevice] = Field(default_factory=list)
     missing_audio_inputs: list[str] = Field(default_factory=list)
     errors: list[models.ErrorRecord] = Field(default_factory=list)
@@ -131,6 +134,12 @@ def snapshot_status(value: object) -> SnapshotStatus | str:
         audio_devices = [models.AudioDevice.model_validate(v) for v in devices]
     except ValidationError:
         return 'recs status snapshot has invalid devices'
+    try:
+        assignments = MUSICIAN_ASSIGNMENTS.validate_python(
+            value.get('channel_musicians', {})
+        )
+    except ValidationError:
+        return 'recs status snapshot has invalid musician assignments'
     return SnapshotStatus(
         service_state='connected',
         has_snapshot=True,
@@ -139,6 +148,7 @@ def snapshot_status(value: object) -> SnapshotStatus | str:
         session_directory=session if isinstance(session, str) else None,
         instance_token=token if isinstance(token, str) else None,
         rows=rows,
+        channel_musicians=assignments,
         devices=audio_devices,
         missing_audio_inputs=missing,
         errors=errors,

@@ -5,17 +5,22 @@ import shutil
 import socket
 import threading
 from collections.abc import Callable
+from contextlib import AbstractContextManager
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import ClassVar, cast
 from urllib import parse
 
+from pydantic import BaseModel
 from reccy.runtime import logging
 
 from ..deployment import bundle
 from ..streamo.client import StreamoClient
 from ..x18.cable_test import (
+    OscControl,
+    X18OscClient,
     cable_tester_from_specs,
 )
 from . import (
@@ -25,7 +30,6 @@ from . import (
     services,
     twitch,
     views,
-    workflows,
 )
 from .app import ShowcoApp
 from .lyte import LyteClient
@@ -75,6 +79,9 @@ class ShowcoHandler(BaseHTTPRequestHandler):
             slots.release()
 
     def _do_get(self) -> None:
+        if self.path == '/people-status':
+            self._json(self.app.people_editor.status())
+            return
         if self.path == '/status':
             if (status := self.app.http_status()) is None:
                 self.send_error(503, 'Live status is unavailable; retry shortly')
@@ -108,7 +115,6 @@ class ShowcoHandler(BaseHTTPRequestHandler):
             self._html(
                 views.operator_page(
                     people,
-                    self.app.recs.musicians() if people else None,
                     rehearsal_mode=self.rehearsal_mode,
                 )
             )
@@ -297,7 +303,7 @@ class ShowcoHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _json(self, value: models.ShowStatus | workflows.WorkflowStatus) -> None:
+    def _json(self, value: BaseModel) -> None:
         data = value.model_dump_json().encode()
         self.send_response(200)
         self.send_header('Cache-Control', 'no-store')
@@ -402,6 +408,7 @@ def make_server(
     soundcheck_disk_identity: Callable[[str], str] | None = None,
     waveforms: WaveformBridge | None = None,
     rehearsal_mode: bool = False,
+    people_x18: Callable[[], AbstractContextManager[OscControl]] | None = None,
 ) -> ThreadingHTTPServer:
     handler = type(
         'ConfiguredShowcoHandler', (ShowcoHandler,), {'rehearsal_mode': rehearsal_mode}
@@ -463,6 +470,10 @@ def make_server(
         app.recovery_restart = recovery_restart
     if soundcheck_disk_identity is not None:
         app.soundcheck.identity = soundcheck_disk_identity
+    osc = next((m.osc for m in mixer_specs or () if m.name == 'X18'), None)
+    if osc is not None and people_x18 is None:
+        people_x18 = partial(X18OscClient, osc.host, osc.port, timeout_seconds=0.15)
+    app.people_editor.x18 = people_x18
     handler.app = app
     server = ShowcoServer((host, port), handler)
     server.app = app

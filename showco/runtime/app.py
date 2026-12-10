@@ -24,6 +24,7 @@ from . import (
     lighting,
     models,
     music,
+    people,
     performance,
     readiness,
     recording_progress,
@@ -138,6 +139,7 @@ class ShowcoApp:
             mixer_specs,
             state_directory / 'channel-counts.json' if state_directory else None,
         )
+        self.people_editor = people.People(recs, self.people)
         self.setlist = setlist.SetListController(
             state_directory / 'setlist.json' if state_directory else None
         )
@@ -795,6 +797,8 @@ class ShowcoApp:
         }:
             self.soundcheck_dirty.set()
             self._schedule_status_storage()
+        if action.startswith('people-'):
+            return self.people_editor.act(form)
         if action.startswith('recs-'):
             return recs_actions.run(self.recs, action, form)
         if action in {'streamo-start', 'streamo-restart'}:
@@ -1191,6 +1195,10 @@ STREAMO_ACTIONS = {
 
 
 CABLE_TEST_CONFLICTING_ACTIONS = {
+    'people-assign',
+    'people-mute',
+    'people-profile',
+    'people-stereo',
     'music-setup',
     'music-record',
     'music-teardown',

@@ -22,27 +22,22 @@
       <p id="live-status" role="status">Checking recording and Twitch…</p>
       <div id="levels" aria-label="Input peaks"></div>
     {% else %}
-      <label>Input device <select id="device"></select></label>
-      <p id="device-status" role="status"></p>
-      <form id="assignment" hidden>
-        <label>Track <select id="track"></select></label>
-        <label>Musician <select id="musician" required>
-          <option value="">Choose musician</option>
-          {% for name in musicians %}<option>{{ name }}</option>{% endfor %}
-        </select></label>
-        <label>Instrument <input id="instrument"></label>
-        <button value="assign">Assign</button>
-        <button value="stereo" type="button">Join stereo pair</button>
-      </form>
-      <details>
-        <summary>Add musician</summary>
-        <form id="new-musician">
-          <label>Name <input name="name" required></label>
-          <button>Add</button>
-        </form>
-      </details>
+      <div class="people-layout" data-rehearsal="{{ rehearsal_mode | lower }}">
+        <section id="people-channels" aria-label="Channels">
+          <div class="channel-row channel-head" aria-hidden="true">
+            <span></span><span></span><span></span><span>Musician</span><span>Instrument</span>
+          </div>
+          <div id="people-devices"></div>
+          <datalist id="musician-options"></datalist>
+        </section>
+        <section id="musician-profile" aria-label="Edit Musician">
+          <input id="profile-name" type="text" aria-label="Musician name" disabled>
+          <label>Who<textarea id="profile-who" rows="3" disabled></textarea></label>
+          <label>Instruments<textarea id="profile-instruments" disabled></textarea></label>
+        </section>
+      </div>
     {% endif %}
-    <p id="action-result" role="status">{{ error }}</p>
+    <p id="action-result" role="status"></p>
   </main>
   <script>{{ script | safe }}</script>
 </body>

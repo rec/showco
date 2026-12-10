@@ -40,7 +40,7 @@ class RehearsalTests(unittest.TestCase):
 
         self.assertEqual(status.service.state, 'connected')
         self.assertTrue(status.snapshot_available)
-        self.assertEqual(len(status.channels), 18)
+        self.assertEqual(len([c for c in status.channels if c.device == 'X18']), 18)
         self.assertIn('healthy', {c.state for c in status.channels})
 
     def test_rehearsal_streamo_actions_change_status(self) -> None:

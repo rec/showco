@@ -4,7 +4,7 @@ import os
 import signal
 import sys
 import traceback
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from datetime import UTC, datetime
 from io import TextIOBase
 from logging import StreamHandler, getLogger
@@ -106,9 +106,9 @@ def run_web_ui(options: WebUiOptions) -> int:
                 'Could not save audio configuration warning: %s', error
             )
     if options.rehearsal_mode:
-        recs = rehearsal.RehearsalRecsClient(
-            ERROR_LOG_PATH.parent / '.showco-rehearsal/musicians.json'
-        )
+        rehearsal_path = ERROR_LOG_PATH.parent / '.showco-rehearsal'
+        recs = rehearsal.RehearsalRecsClient(rehearsal_path / 'musicians.json')
+        osc = rehearsal.RehearsalMixerOsc(rehearsal_path / 'mixer.json')
         streamo = rehearsal.RehearsalStreamoClient()
         streamo.action('stop')
         server = make_server(
@@ -128,11 +128,13 @@ def run_web_ui(options: WebUiOptions) -> int:
                 streamo,
                 options.setup or options.audio,
                 options.teardown or options.audio,
+                osc,
             ),
             recovery_restart=rehearsal.restart_service,
             soundcheck_disk_identity=lambda path: path,
             waveforms=rehearsal.RehearsalWaveformBridge(),
             rehearsal_mode=True,
+            people_x18=lambda: nullcontext(osc),
         )
         print(f'showco rehearsal listening on http://{options.host}:{options.port}')
     else:

@@ -6,7 +6,7 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
-from pydantic import TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter
 from reccy.configuration import settings
 from reccy.entities import Musician
 from recs.base.waveform import (
@@ -14,6 +14,12 @@ from recs.base.waveform import (
     WaveformLayoutData,
     WaveformTrackData,
     WaveformTrackLayout,
+)
+from recs.musicians import (
+    MusicianAssignments,
+    SourceMusician,
+    remove_assignment,
+    replace_assignment,
 )
 
 from ..streamo.client import StreamoClient
@@ -28,6 +34,13 @@ from .waveforms import WaveformBridge
 
 REHEARSAL_INPUTS = {'X18': 18, 'Flow 8': 8}
 MUSICIANS = TypeAdapter(dict[str, Musician])
+OSC_VALUES = TypeAdapter(dict[str, str | int | float | bool])
+
+
+class RehearsalTracks(BaseModel, frozen=True):
+    x18: list[list[int]]
+    assignments: MusicianAssignments = Field(default_factory=dict)
+    names: dict[str, dict[str, int]] = Field(default_factory=dict)
 
 
 class RehearsalRecsClient(RecsClient):
@@ -41,8 +54,12 @@ class RehearsalRecsClient(RecsClient):
         self.calibration_count = 0
         self.rehearsal_tracks = [[channel] for channel in range(1, 19)]
         self.rehearsal_track_names: dict[str, dict[str, int]] = {}
+        self.channel_musicians: MusicianAssignments = {}
         self.rehearsal_musicians: dict[str, Musician] = {}
         self.musicians_path = musicians_path
+        self.tracks_path = (
+            musicians_path.with_name('tracks.json') if musicians_path else None
+        )
         if musicians_path is not None:
             try:
                 self.rehearsal_musicians = MUSICIANS.validate_python(
@@ -50,6 +67,15 @@ class RehearsalRecsClient(RecsClient):
                 )
             except FileNotFoundError:
                 pass
+        if self.tracks_path is not None:
+            try:
+                tracks = RehearsalTracks.model_validate(settings.read(self.tracks_path))
+            except FileNotFoundError:
+                pass
+            else:
+                self.rehearsal_tracks = tracks.x18
+                self.rehearsal_track_names = tracks.names
+                self.channel_musicians = tracks.assignments
         self.rehearsal_attributes: dict[str, object] = {
             'recording.longest_file_time': 0.0,
             'recording.record_everything': False,
@@ -78,12 +104,13 @@ class RehearsalRecsClient(RecsClient):
             elapsed_seconds=elapsed,
             recorded_seconds=recorded,
             file_size=recorded * 9_000_000,
-            file_count=18,
+            file_count=sum(REHEARSAL_INPUTS.values()),
             devices=[
                 models.AudioDevice(name=n, channels=c, online=True)
                 for n, c in REHEARSAL_INPUTS.items()
             ],
             playback=playback,
+            channel_musicians=self.channel_musicians,
             channels=[
                 c.model_copy(
                     update={
@@ -94,7 +121,12 @@ class RehearsalRecsClient(RecsClient):
                         'recorded_seconds': recorded,
                     }
                 )
-                for c in rehearsal_channels(elapsed, self.rehearsal_tracks)
+                for c in (
+                    rehearsal_channels(elapsed, self.rehearsal_tracks)
+                    + rehearsal_channels(
+                        elapsed, [[1], [2], [3], [4], [5, 6], [7, 8]], 'Flow 8'
+                    )
+                )
             ],
             errors=[],
             disk=models.RecordingDiskStatus(
@@ -119,9 +151,16 @@ class RehearsalRecsClient(RecsClient):
         return dict(self.rehearsal_musicians)
 
     def assign_musician(
-        self, source: str, channels: list[int], name: str, instrument: str
+        self,
+        source: str,
+        channels: list[int],
+        name: str,
+        instrument: str,
+        *,
+        operator: bool = False,
     ) -> models.ActionResult:
-        if name not in self.rehearsal_musicians:
+        musician = self.rehearsal_musicians.get(name)
+        if musician is None:
             return models.ActionResult(ok=False, message=f'Unknown musician: {name}')
         track = next(
             (
@@ -131,12 +170,73 @@ class RehearsalRecsClient(RecsClient):
             ),
             None,
         )
-        if track is None:
+        if track is None and not (
+            operator and source == 'X18' and channels == [17, 18]
+        ):
             return models.ActionResult(
                 ok=False, message='Choose a mono track or stereo pair'
             )
-        label = f'{name} · {instrument}' if instrument else name
-        return self.set_track_name(source, str(channels[0]), label, track.name)
+        display = musician.display_name or name
+        label = f'{display} · {instrument}' if instrument else display
+        if operator:
+            label = f'{"-".join(str(c) for c in channels)} · {label}'
+        result = self.set_track_name(
+            source, str(channels[0]), label, track.name if track else None
+        )
+        if result.ok:
+            replace_assignment(
+                self.channel_musicians,
+                source,
+                SourceMusician(
+                    musician=name,
+                    channels=channels,
+                    instrument=instrument if operator else None,
+                ),
+            )
+            self._save_tracks()
+            if operator and instrument and instrument not in musician.instruments:
+                updated = musician.model_copy(
+                    update={'instruments': [*musician.instruments, instrument]}
+                )
+                self.save_musician_profile(updated, new=False)
+        return result
+
+    def unassign_musician(
+        self, source: str, channels: list[int], name: str
+    ) -> models.ActionResult:
+        remove_assignment(self.channel_musicians, source, name, channels)
+        return self.set_track_name(source, str(channels[0]), '', None)
+
+    def save_musician_profile(
+        self, musician: Musician, *, new: bool
+    ) -> models.ActionResult:
+        name = musician.name
+        previous = self.rehearsal_musicians.get(name)
+        if previous is not None and musician.display_name != previous.display_name:
+            old_display = previous.display_name or name
+            display = musician.display_name or name
+            for source, assignments in self.channel_musicians.items():
+                names = self.rehearsal_track_names.get(source, {})
+                for assignment in assignments:
+                    if assignment.musician == name:
+                        track = track_name(
+                            self.rehearsal_track_names, source, assignment.channels[0]
+                        )
+                        if track and old_display in track:
+                            names[track.replace(old_display, display, 1)] = names.pop(
+                                track
+                            )
+            self._save_tracks()
+        updated = self.rehearsal_musicians | {name: musician}
+        if self.musicians_path is not None:
+            settings.write_text_atomically(
+                self.musicians_path,
+                MUSICIANS.dump_json(updated, indent=2).decode() + '\n',
+            )
+        self.rehearsal_musicians = updated
+        return models.ActionResult(
+            ok=True, message=f'rehearsal recs saved musician {name}'
+        )
 
     def add_musician(
         self,
@@ -164,12 +264,17 @@ class RehearsalRecsClient(RecsClient):
         musician = self.rehearsal_musicians.get(name)
         if musician is None:
             return models.ActionResult(ok=False, message=f'Unknown musician: {name}')
-        return self._save_rehearsal_musician(
-            name,
-            other_names,
-            musician.copyright_name,
-            musician.public_keys if public_keys is None else public_keys,
-            links,
+        return self.save_musician_profile(
+            musician.model_copy(
+                update={
+                    'other_names': other_names,
+                    'public_keys': musician.public_keys
+                    if public_keys is None
+                    else public_keys,
+                    'links': links,
+                }
+            ),
+            new=False,
         )
 
     def _save_rehearsal_musician(
@@ -187,16 +292,18 @@ class RehearsalRecsClient(RecsClient):
             public_keys=public_keys,
             links=links,
         )
-        updated = self.rehearsal_musicians | {name: musician}
-        if self.musicians_path is not None:
-            settings.write_text_atomically(
-                self.musicians_path,
-                MUSICIANS.dump_json(updated, indent=2).decode() + '\n',
+        return self.save_musician_profile(musician, new=True)
+
+    def _save_tracks(self) -> None:
+        if self.tracks_path is not None:
+            settings.write_json_model(
+                self.tracks_path,
+                RehearsalTracks(
+                    x18=self.rehearsal_tracks,
+                    names=self.rehearsal_track_names,
+                    assignments=self.channel_musicians,
+                ),
             )
-        self.rehearsal_musicians = updated
-        return models.ActionResult(
-            ok=True, message=f'rehearsal recs saved musician {name}'
-        )
 
     def set_track_name(
         self, device: str, channel: str, track_name: str, expected_name: str | None
@@ -233,15 +340,21 @@ class RehearsalRecsClient(RecsClient):
                 del names[name]
         if track_name:
             names[track_name] = channel_number
+        self._save_tracks()
         return models.ActionResult(
             ok=True, message=f'rehearsal recs track name {track_name}'
         )
 
     def set_stereo(self, device: str, channels: list[int]) -> models.ActionResult:
+        if device != 'X18':
+            return models.ActionResult(
+                ok=False, message='Flow 8 stereo strips are fixed'
+            )
         tracks = stereo_tracks(self.status().channels, device, channels)
         if isinstance(tracks, models.ActionResult):
             return tracks
         self.rehearsal_tracks = tracks
+        self._save_tracks()
         return models.ActionResult(ok=True, message='rehearsal recs stereo updated')
 
     def mutable_attributes(self) -> list[models.MutableAttribute]:
@@ -409,14 +522,27 @@ class RehearsalMusicPlayer(MusicPlayer):
 
 
 class RehearsalMixerOsc:
-    def __init__(self) -> None:
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path
+        self.lock = threading.Lock()
         self.values: dict[str, str | int | float | bool] = {'/lr/mix/fader': 0.75}
+        if path is not None:
+            try:
+                self.values.update(OSC_VALUES.validate_python(settings.read(path)))
+            except FileNotFoundError:
+                pass
 
     def query(self, path: str) -> str | int | float | bool:
-        return self.values.get(path, int(path.endswith('/mix/lr')))
+        return self.values.get(path, int(path.endswith(('/mix/lr', '/mix/on'))))
 
     def set(self, path: str, value: str | int | float | bool) -> None:
-        self.values[path] = value
+        with self.lock:
+            updated = self.values | {path: value}
+            if self.path is not None and updated != self.values:
+                settings.write_text_atomically(
+                    self.path, OSC_VALUES.dump_json(updated).decode() + '\n'
+                )
+            self.values = updated
 
 
 def music_controller(
@@ -424,9 +550,10 @@ def music_controller(
     streamo: RehearsalStreamoClient,
     setup: list[Path],
     teardown: list[Path],
+    osc: RehearsalMixerOsc | None = None,
 ) -> music.MusicController:
     config = music.MusicConfig(fade_seconds=0.1)
-    osc = RehearsalMixerOsc()
+    osc = osc or RehearsalMixerOsc()
     return music.MusicController(
         recs,
         RehearsalMusicPlayer(config.source_channels, []),
@@ -523,7 +650,7 @@ class RehearsalMixersMonitor(MixersMonitor):
 
 
 def rehearsal_channels(
-    elapsed: float, tracks: list[list[int]]
+    elapsed: float, tracks: list[list[int]], device: str = 'X18'
 ) -> list[models.ChannelLevel]:
     channels = []
     for track in tracks:
@@ -533,8 +660,8 @@ def rehearsal_channels(
             models.ChannelLevel(
                 name='-'.join(str(channel) for channel in track),
                 state=channel_state(signal),
-                device='X18',
-                source_key='X18',
+                device=device,
+                source_key=device,
                 channels=track,
                 signal=signal,
                 on=True,

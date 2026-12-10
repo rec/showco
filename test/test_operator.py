@@ -1,15 +1,16 @@
+from contextlib import nullcontext
 from pathlib import Path
 from threading import Event
 from unittest import mock
 
-from showco.runtime import models, rehearsal, views
+from showco.runtime import models, people, rehearsal, views
 from showco.runtime.app import ShowcoApp
 from showco.runtime.mixer import MixerSpec
 from showco.runtime.recs_channels import DeviceInventory
 
 
 def test_main_keeps_actions_available_without_status() -> None:
-    html = views.operator_page(False, None).split('<script>', 1)[0]
+    html = views.operator_page(False).split('<script>', 1)[0]
     assert 'Start show</button>' in html
     assert 'Stop show</button>' in html
     assert 'Shutdown</button>' in html
@@ -22,8 +23,8 @@ def test_main_keeps_actions_available_without_status() -> None:
 
 
 def test_rehearsal_is_labeled_on_both_operator_tabs() -> None:
-    for people in (False, True):
-        html = views.operator_page(people, None, rehearsal_mode=True).split(
+    for people_tab in (False, True):
+        html = views.operator_page(people_tab, rehearsal_mode=True).split(
             '<script>', 1
         )[0]
         assert '>Rehearsal</span>' in html
@@ -37,9 +38,59 @@ def test_people_lists_rehearsal_musicians_after_restart(tmp_path: Path) -> None:
 
     restored = rehearsal.RehearsalRecsClient(path)
     assert restored.musicians()['sara'].other_names == ['S.']
-    html = views.operator_page(True, restored.musicians()).split('<script>', 1)[0]
-    assert '<option>sara</option>' in html
+    html = views.operator_page(True).split('<script>', 1)[0]
+    assert 'id="musician-options"' in html
     assert 'id="levels"' not in html
+
+
+def test_people_controls_and_assignments_survive_rehearsal_restart(
+    tmp_path: Path,
+) -> None:
+    musicians_path = tmp_path / 'musicians.json'
+    mixer_path = tmp_path / 'mixer.json'
+    recs = rehearsal.RehearsalRecsClient(musicians_path)
+    osc = rehearsal.RehearsalMixerOsc(mixer_path)
+    editor = people.People(recs, DeviceInventory([], None), lambda: nullcontext(osc))
+    control = {'source': 'X18', 'channels': '1', 'on': 'true'}
+    assert editor.act({'action': 'people-mute', **control}).ok
+    assert recs.status().paused is False
+    assert editor.act({'action': 'people-stereo', **control}).ok
+    assert editor.act(
+        {
+            'action': 'people-assign',
+            'source': 'X18',
+            'channels': '1,2',
+            'musician': 'sara',
+            'name': 'Sara',
+            'instrument': 'Synth',
+        }
+    ).ok
+    assert editor.act(
+        {
+            'action': 'people-profile',
+            'musician': 'sara',
+            'name': 'Sara A.',
+            'who': 'Performer',
+            'instruments': 'Synth; Piano, Voice\nKeys',
+        }
+    ).ok
+    assert osc.query('/ch/01/config/name') == 'Sara A. Synt'
+    restarted_recs = rehearsal.RehearsalRecsClient(musicians_path)
+    restarted_osc = rehearsal.RehearsalMixerOsc(mixer_path)
+    editor = people.People(
+        restarted_recs, DeviceInventory([], None), lambda: nullcontext(restarted_osc)
+    )
+    status = editor.status()
+    assert status.musicians['sara'].display_name == 'Sara A.'
+    assert status.musicians['sara'].who == 'Performer'
+    assert status.musicians['sara'].instruments == ['Synth', 'Piano', 'Voice', 'Keys']
+    first = status.devices[0].tracks[0]
+    assert first.channels == [1, 2]
+    assert first.muted is True
+    assert first.musician == 'sara'
+    assert first.instrument == 'Synth'
+    assert status.devices[1].tracks[4].channels == [5, 6]
+    assert not status.devices[1].tracks[4].stereo_editable
 
 
 def test_shutdown_reports_recording_stopped_after_recs_confirms() -> None:
