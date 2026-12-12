@@ -62,7 +62,8 @@ clean list of untracked files.
 | `showco deploy --release-only --suspects` | Update and release each project before moving on to its consumers. |
 | `showco deploy --release` | Release the deployment projects and their dependencies, then deploy after all succeed. |
 
-`--suspects` selects all 18 projects. Omit it for the deployment set or
+`--suspects` selects 17 projects, excluding slyde from previews, dependency
+updates and releases. Omit it for the deployment set or
 supply deployment repository names instead. Use `--push` or `--sync`
 separately if you intend to publish local history.
 

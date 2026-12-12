@@ -271,7 +271,6 @@ SUSPECTS = [
     'recs',
     'safaz',
     'showco',
-    'slyde',
     'streamo',
     'tinkly',
     'tuney',

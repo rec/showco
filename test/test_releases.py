@@ -87,7 +87,8 @@ def test_suspects_preview_orders_all_projects_and_explains_blockers(
         assert deploy.main(['--suspects', '--release-dry']) == 0
         output = capsys.readouterr().out
         names = [s.split(':')[0] for s in output.splitlines() if not s.startswith(' ')]
-        assert len(set(names)) == len(names) == 18
+        assert len(set(names)) == len(names) == 17
+        assert 'slyde' not in names
         assert names.index('reccy') < names.index('baccy')
         assert names.index('ufor') < names.index('baccy')
         assert 'Dependencies: reccy v1.2.3, ufor v1.2.3' in output

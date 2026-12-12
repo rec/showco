@@ -72,7 +72,7 @@ class DeployOptions(BaseModel, frozen=True):
     )
     suspects: bool = Field(
         default=False,
-        description='Include all 18 suspects in updates or standalone releases',
+        description='Update or release all suspects except slyde',
     )
     repositories: Annotated[list[str] | None, tyro.conf.Positional] = None
     push: bool = False
