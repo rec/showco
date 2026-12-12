@@ -65,11 +65,13 @@ class ShowcoHandler(BaseHTTPRequestHandler):
         if self.path == '/waveforms':
             self._waveforms()
             return
-        slots = (
-            cast(ShowcoServer, self.server).status_slots
-            if self.path in {'/status', '/workflow-status'}
-            else cast(ShowcoServer, self.server).request_slots
-        )
+        server = cast(ShowcoServer, self.server)
+        if self.path == '/people-status':
+            slots = server.people_slots
+        elif self.path in {'/status', '/main-status', '/workflow-status'}:
+            slots = server.status_slots
+        else:
+            slots = server.request_slots
         if not slots.acquire(blocking=False):
             self.send_error(503, 'showCo is busy')
             return
@@ -79,6 +81,9 @@ class ShowcoHandler(BaseHTTPRequestHandler):
             slots.release()
 
     def _do_get(self) -> None:
+        if self.path == '/main-status':
+            self._json(self.app.main_status())
+            return
         if self.path == '/people-status':
             self._json(self.app.people_editor.status())
             return
@@ -174,11 +179,7 @@ class ShowcoHandler(BaseHTTPRequestHandler):
             self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
             self.send_header('Connection', 'keep-alive')
             self.end_headers()
-            layouts, batches, changed = bridge.snapshot()
-            for layout in layouts:
-                self._waveform_event('waveform_layout', layout.model_dump())
-            for batch in batches:
-                self._waveform_event('waveform', batch.model_dump())
+            changed = self._waveform_snapshot(bridge)
             while not bridge.stopped.is_set():
                 updated = bridge.wait_for_change(changed, 15)
                 if updated == changed:
@@ -188,11 +189,7 @@ class ShowcoHandler(BaseHTTPRequestHandler):
                 missed, events = bridge.events_since(changed)
                 if missed:
                     self._waveform_event('waveform_resync', {})
-                    layouts, batches, changed = bridge.snapshot()
-                    for layout in layouts:
-                        self._waveform_event('waveform_layout', layout.model_dump())
-                    for batch in batches:
-                        self._waveform_event('waveform', batch.model_dump())
+                    changed = self._waveform_snapshot(bridge)
                     continue
                 for _, name, event in events:
                     self._waveform_event(name, event.model_dump())
@@ -201,6 +198,14 @@ class ShowcoHandler(BaseHTTPRequestHandler):
             return
         finally:
             server.waveform_slots.release()
+
+    def _waveform_snapshot(self, bridge: WaveformBridge) -> int:
+        layouts, batches, changed = bridge.snapshot()
+        for layout in layouts:
+            self._waveform_event('waveform_layout', layout.model_dump())
+        for batch in batches:
+            self._waveform_event('waveform', {**batch.model_dump(), 'historical': True})
+        return changed
 
     def _waveform_event(self, name: str, data: dict[str, object]) -> None:
         message = f'event: {name}\ndata: {json.dumps(data, separators=(",", ":"))}\n\n'
@@ -334,8 +339,9 @@ class ShowcoServer(ThreadingHTTPServer):
         self.request_slots = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
         self.waveform_slots = threading.BoundedSemaphore(MAX_WAVEFORM_CONNECTIONS)
         self.status_slots = threading.BoundedSemaphore(MAX_STATUS_REQUESTS)
+        self.people_slots = threading.BoundedSemaphore(1)
         self.connection_slots = threading.BoundedSemaphore(
-            MAX_CONCURRENT_REQUESTS + MAX_WAVEFORM_CONNECTIONS + MAX_STATUS_REQUESTS
+            MAX_CONCURRENT_REQUESTS + MAX_WAVEFORM_CONNECTIONS + MAX_STATUS_REQUESTS + 1
         )
         self.performance = None
         self.daemon_threads = True
@@ -471,7 +477,9 @@ def make_server(
         app.recovery_restart = recovery_restart
     if soundcheck_disk_identity is not None:
         app.soundcheck.identity = soundcheck_disk_identity
-    osc = next((m.osc for m in mixer_specs or () if m.name == 'X18'), None)
+    osc = next(
+        (m.osc for m in mixer_specs or () if 'X18' in m.audio_device_names), None
+    )
     if osc is not None and people_x18 is None:
         people_x18 = partial(X18OscClient, osc.host, osc.port, timeout_seconds=0.15)
     app.people_editor.x18 = people_x18

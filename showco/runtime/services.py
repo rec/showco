@@ -30,8 +30,8 @@ SERVICES = {
 
 class ShowcoDaemon(reccy.Reccy):
     name: ClassVar[str] = 'showco'
-    service_spec: ClassVar[ServiceSpec] = SHOWCO_SERVICE
-    daemon_module: ClassVar[str] = 'showco'
+    service_spec: ClassVar[ServiceSpec | None] = SHOWCO_SERVICE
+    daemon_module: ClassVar[str | None] = 'showco'
 
 
 class RecsDaemonStatus(BaseModel, frozen=True):

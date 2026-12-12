@@ -1,7 +1,10 @@
+import subprocess
 from contextlib import nullcontext
 from pathlib import Path
 from threading import Event
 from unittest import mock
+
+import pytest
 
 from showco.runtime import models, people, rehearsal, views
 from showco.runtime.app import ShowcoApp
@@ -52,7 +55,7 @@ def test_people_controls_and_assignments_survive_rehearsal_restart(
     osc = rehearsal.RehearsalMixerOsc(mixer_path)
     editor = people.People(recs, DeviceInventory([], None), lambda: nullcontext(osc))
     control = {'source': 'X18', 'channels': '1', 'on': 'true'}
-    assert editor.act({'action': 'people-mute', **control}).ok
+    assert editor.act({'action': 'people-mute', **control, 'muted': 'true'}).ok
     assert recs.status().paused is False
     assert editor.act({'action': 'people-stereo', **control}).ok
     assert editor.act(
@@ -107,6 +110,46 @@ def test_rehearsal_converts_saved_musician_keys_and_assignments(tmp_path: Path) 
     restarted = rehearsal.RehearsalRecsClient(path)
     assert set(restarted.musicians()) == {'Alice Lee'}
     assert restarted.status().channel_musicians['X18'][0].musician == 'Alice Lee'
+
+
+@pytest.mark.parametrize('with_music', [True, False])
+@pytest.mark.parametrize(
+    'scenario', ['rejected', 'already-paused', 'changed', 'timeout']
+)
+def test_shutdown_recovers_only_its_own_pause(with_music: bool, scenario: str) -> None:
+    recs = rehearsal.RehearsalRecsClient()
+    if scenario == 'already-paused':
+        recs.pause_recording()
+
+    def poweroff() -> None:
+        assert recs.status().paused
+        if scenario == 'timeout':
+            raise subprocess.TimeoutExpired('poweroff', 3)
+        if scenario == 'changed':
+            recs.action('new_session')
+        raise OSError('rejected')
+
+    stream = rehearsal.RehearsalStreamoClient()
+    controller = (
+        rehearsal.music_controller(recs, stream, [], []) if with_music else None
+    )
+    if controller:
+        controller.poweroff = poweroff
+    app = ShowcoApp(
+        recs,
+        None,
+        rehearsal.RehearsalSystemMonitor(),
+        rehearsal.RehearsalMixersMonitor(),
+        music_controller=controller,
+        poweroff=poweroff,
+    )
+    result = app.run_action({'action': 'show-shutdown'})
+    assert not result.ok
+    assert recs.status().paused == (scenario != 'rejected')
+    assert (
+        'Recording resumed' if scenario == 'rejected' else 'Recording paused'
+    ) in result.message
+    assert ('unconfirmed' in result.message) == (scenario == 'timeout')
 
 
 def test_shutdown_reports_recording_stopped_after_recs_confirms() -> None:
@@ -284,3 +327,105 @@ def test_manual_reconnect_replaces_pending_attempt_without_another_marker() -> N
             recs.action.assert_called_once_with('mark', label='Show start')
         finally:
             app.run_action({'action': 'show-stop'})
+
+
+def test_main_keeps_live_recorder_when_optional_mixer_probe_stalls() -> None:
+    entered = Event()
+    release = Event()
+
+    def stalled(*args: object) -> list[models.MixerStatus]:
+        entered.set()
+        assert release.wait(5)
+        return []
+
+    recs = rehearsal.RehearsalRecsClient()
+    mixers = mock.Mock()
+    mixers.status.side_effect = stalled
+    app = ShowcoApp(recs, None, rehearsal.RehearsalSystemMonitor(), mixers)
+    app.observe_status()
+    try:
+        assert entered.wait(2)
+        assert not app.main_status().recs.paused
+        recs.pause_recording()
+        assert app.main_status().recs.paused
+        assert mixers.status.call_count == 1
+    finally:
+        release.set()
+        assert app.status_ready.wait(2)
+
+
+def test_people_uses_detected_tracks_and_can_repair_a_mismatched_mixer() -> None:
+    recs = rehearsal.RehearsalRecsClient()
+    osc = rehearsal.RehearsalMixerOsc()
+    osc.set('/config/chlink/1-2', 1)
+    inventory = DeviceInventory(
+        [MixerSpec(name='Stage', audio_device_names=['X18'])], None
+    )
+    editor = people.People(recs, inventory, lambda: nullcontext(osc))
+    with mock.patch.object(
+        recs, 'status', return_value=recs.status().model_copy(update={'devices': []})
+    ):
+        assert editor.status().devices[0].tracks == []
+    for channel, name in enumerate(('A', 'B'), 1):
+        assert editor.act(
+            {
+                'action': 'people-assign',
+                'source': 'X18',
+                'channels': str(channel),
+                'name': name,
+            }
+        ).ok
+    stage = editor.status().devices[0]
+    assert stage.name == 'Stage'
+    assert [t.musician for t in stage.tracks[:2]] == ['A', 'B']
+    assert stage.tracks[0].link_mismatch
+    assert editor.act(
+        {'action': 'people-stereo', 'source': 'X18', 'channels': '1', 'on': 'false'}
+    ).ok
+    assert not editor.status().devices[0].tracks[0].link_mismatch
+    with pytest.raises(ValueError, match='Assignment changed'):
+        editor.act(
+            {
+                'action': 'people-assign',
+                'source': 'X18',
+                'channels': '1',
+                'name': 'B',
+                'previous_name': '',
+            }
+        )
+
+
+def test_lost_stereo_reply_and_failed_label_do_not_undo_saved_changes() -> None:
+    recs = rehearsal.RehearsalRecsClient()
+    osc = rehearsal.RehearsalMixerOsc()
+    editor = people.People(recs, DeviceInventory([], None), lambda: nullcontext(osc))
+    original = recs.set_stereo
+
+    def lost_reply(device: str, channels: list[int]) -> models.ActionResult:
+        assert original(device, channels).ok
+        return models.ActionResult(ok=False, message='timeout')
+
+    with mock.patch.object(recs, 'set_stereo', side_effect=lost_reply):
+        assert editor.act(
+            {'action': 'people-stereo', 'source': 'X18', 'channels': '1', 'on': 'true'}
+        ).ok
+    assert osc.query('/config/chlink/1-2') == 1
+    assert editor.act(
+        {'action': 'people-assign', 'source': 'X18', 'channels': '1,2', 'name': 'A'}
+    ).ok
+    original_query = osc.query
+
+    def missing_label(path: str) -> str | int | float | bool:
+        if path == '/ch/02/config/name':
+            raise TimeoutError('no confirmation')
+        return original_query(path)
+
+    with mock.patch.object(osc, 'query', side_effect=missing_label):
+        result = editor.act({'action': 'people-profile', 'musician': 'A', 'name': 'B'})
+    assert result.ok and 'X18 label 2' in result.message
+    assert set(recs.musicians()) == {'B'}
+    assert editor.status().devices[0].tracks[0].musician == 'B'
+
+
+def test_operator_browser_controls_and_peak_freshness() -> None:
+    subprocess.run(['node', 'test/browser_operator.cjs'], check=True)

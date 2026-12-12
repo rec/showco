@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from typing import Literal
 
 import tyro
 
@@ -149,7 +150,9 @@ def run(options: provision.DeployOptions) -> int:
     )
     if options.release and (result := prepare_releases(options, release_selection)):
         return result
-    prepared = {'repositories_prepared': True} if options.release else {}
+    prepared: dict[Literal['repositories_prepared'], bool] = (
+        {'repositories_prepared': True} if options.release else {}
+    )
     if options.remote:
         return update.update_remote_target(
             selected,

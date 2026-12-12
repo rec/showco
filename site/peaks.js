@@ -34,15 +34,17 @@ function subscribePeaks(render) {
       render(source, sources.get(source));
     }
   });
-  events.addEventListener('waveform_resync', () => {
+  function reset() {
     generations.clear();
     const names = [...sources.keys()];
     sources.clear();
     for (const source of names) render(source, sources.get(source));
-  });
+  }
+  events.addEventListener('waveform_resync', reset);
+  events.addEventListener('error', reset);
   events.addEventListener('waveform', event => {
     const batch = JSON.parse(event.data);
-    if (generations.get(batch.source) !== batch.generation) return;
+    if (batch.historical || generations.get(batch.source) !== batch.generation) return;
     const channels = sources.get(batch.source) ?? new Map();
     sources.set(batch.source, channels);
     const updated = performance.now();

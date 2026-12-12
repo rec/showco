@@ -187,7 +187,7 @@ def test_offline_input_remains_a_live_fault_after_session_rollover() -> None:
     )
     rolled_over = app.status()
     assert not rolled_over.recs.errors
-    assert rolled_over.recording_progress.ok
+    assert not rolled_over.recording_progress.ok
     assert any(
         f.name == 'Audio input Main instrument' for f in rolled_over.active_faults
     )

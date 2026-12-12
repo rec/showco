@@ -5,7 +5,7 @@ import shutil
 import socket
 import subprocess
 import sys
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from math import ceil, isfinite, pi
 from pathlib import Path
@@ -485,7 +485,7 @@ def audio_round_trip(
     source_channel: int,
     sample_rate: int,
     tone: np.ndarray,
-) -> Iterator[np.ndarray]:
+) -> Generator[np.ndarray]:
     required = tone.size * X18_CHANNELS * 10 + TEMPORARY_STORAGE_RESERVE_BYTES
     temporary_root = Path(gettempdir())
     free = shutil.disk_usage(temporary_root).free

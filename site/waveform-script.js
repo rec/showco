@@ -117,6 +117,7 @@
 
   if (document.querySelector('[data-source="show.recs.channels"] .waveform')) {
     const events = new EventSource("/waveforms");
+    events.addEventListener("error", () => tracks.clear());
     events.addEventListener("waveform_layout", event => {
       setWaveformLayout(JSON.parse(event.data));
     });

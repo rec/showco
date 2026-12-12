@@ -18,8 +18,14 @@ class ProgressMonitor:
         self.clock = clock
         self.recorded_seconds: float | None = None
         self.advanced_at: float | None = None
+        self.session: tuple[str | None, str | None, float | None] | None = None
 
     def observe(self, recs: models.RecsStatus) -> models.RecordingProgress:
+        session = recs.instance_token, recs.session_directory, recs.session_started_at
+        if self.session != session:
+            self.session = session
+            self.recorded_seconds = None
+            self.advanced_at = None
         if recs.service.state != 'connected' or not recs.snapshot_available:
             self.recorded_seconds = None
             self.advanced_at = None

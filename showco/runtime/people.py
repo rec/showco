@@ -21,6 +21,7 @@ class PeopleTrack(BaseModel, frozen=True):
     muted: bool | None = None
     stereo: bool = False
     stereo_editable: bool = False
+    link_mismatch: bool = False
 
 
 class PeopleDevice(BaseModel, frozen=True):
@@ -52,16 +53,16 @@ class People:
         devices = self.devices.devices(recs)
         musicians = self.recs.musicians()
         result = []
-        for name, count in (('X18', 18), ('Flow 8', 8)):
-            device = devices.get(name)
+        for name, device in devices.items():
             source = device.name if device else name
             online = bool(device and device.online)
-            if device:
-                count = device.channels
+            count = device.channels if device else 0
+            selectors = self.devices.mixers.get(name, [source])
+            x18 = 'X18' in selectors
             tracks = [c.channels for c in recs.channels if c.source_key == source]
             pairs: dict[int, bool] = {}
             mutes: dict[int, bool] = {}
-            if name == 'X18' and online and self.x18 is not None:
+            if x18 and online and self.x18 is not None:
                 try:
                     with self.x18() as osc:
                         for channel in range(1, count + 1):
@@ -69,19 +70,13 @@ class People:
                                 mutes[channel] = not _switch(
                                     osc, f'{_strip(channel)}/mix/on'
                                 )
-                            if channel in range(1, 16, 2):
+                            if channel < count and channel in range(1, 16, 2):
                                 pairs[channel] = _switch(osc, _link(channel))
                 except (OSError, ValueError):
                     pass
-            fixed = {17} if name == 'X18' else {5, 7}
-            groups = {t[0]: t for t in tracks if len(t) == 2 and t[0] not in pairs}
-            groups.update(
-                {
-                    c: [c, c + 1]
-                    for c in fixed | {c for c, on in pairs.items() if on}
-                    if c < count
-                }
-            )
+            fixed = {17} if x18 else {5, 7} if 'FLOW 8' in selectors else set()
+            groups = {t[0]: t for t in tracks if len(t) == 2 and t[-1] <= count}
+            groups.update({c: [c, c + 1] for c in fixed if c < count})
             result.append(
                 PeopleDevice(
                     name=name,
@@ -123,15 +118,19 @@ class People:
             raise ValueError('Track layout changed. Review the current Channels rows.')
         if action == 'people-assign':
             return self._assign(form, state, device, track)
-        if self.x18 is None or device.name != 'X18':
+        if self.x18 is None or 'X18' not in self.devices.mixers.get(
+            device.name, [device.source]
+        ):
             raise ValueError('Mixer control unavailable')
         with self.x18() as osc:
             if action == 'people-mute':
                 if track.muted is None:
                     raise ValueError('Mixer mute status unavailable')
-                on = form.get('on') != 'true'
+                if form.get('muted') not in {'true', 'false'}:
+                    raise ValueError('Choose a mute state')
+                muted = form['muted'] == 'true'
                 for channel in dict.fromkeys(_strip(c) for c in channels):
-                    _set_switch(osc, f'{channel}/mix/on', on)
+                    _set_switch(osc, f'{channel}/mix/on', not muted)
                 return models.ActionResult(ok=True, message='Mute saved')
             return self._stereo(osc, device, track, form.get('on') == 'true')
 
@@ -150,6 +149,7 @@ class People:
             muted=mutes.get(group[0]),
             stereo=len(group) == 2,
             stereo_editable=group[0] in pairs,
+            link_mismatch=group[0] in pairs and pairs[group[0]] != (len(group) == 2),
         )
 
     def _profile(
@@ -185,7 +185,9 @@ class People:
             for device in state.devices:
                 for track in device.tracks:
                     if track.musician == key:
-                        self._label(device, track, name, track.instrument)
+                        result = self._label(
+                            result, device, track, name, track.instrument
+                        )
         return result
 
     def _assign(
@@ -197,6 +199,11 @@ class People:
     ) -> models.ActionResult:
         name = form.get('name', '').strip()
         instrument = form.get('instrument', '').strip()
+        if (
+            form.get('previous_name', track.musician) != track.musician
+            or form.get('previous_instrument', track.instrument) != track.instrument
+        ):
+            raise ValueError('Assignment changed. Review the current track.')
         if not name:
             if not track.musician:
                 return models.ActionResult(ok=True, message='Track is unassigned')
@@ -212,6 +219,7 @@ class People:
                 ),
                 None,
             )
+            new_profile = musician is None
             if musician is None:
                 musician = Musician(name=name)
                 if not (created := self.recs.save_musician_profile(musician)).ok:
@@ -220,23 +228,48 @@ class People:
             result = self.recs.assign_musician(
                 device.source, track.channels, musician.name, instrument, operator=True
             )
+            if new_profile and not result.ok:
+                return models.ActionResult(
+                    ok=False, message=f'Created {name}. Assignment: {result.message}'
+                )
         if result.ok:
-            self._label(device, track, name, instrument)
+            return self._label(result, device, track, name, instrument)
         return result
 
     def _label(
-        self, device: PeopleDevice, track: PeopleTrack, name: str, instrument: str
-    ) -> None:
-        if self.x18 is not None and device.name == 'X18' and device.online:
+        self,
+        result: models.ActionResult,
+        device: PeopleDevice,
+        track: PeopleTrack,
+        name: str,
+        instrument: str,
+    ) -> models.ActionResult:
+        if (
+            self.x18 is not None
+            and 'X18' in self.devices.mixers.get(device.name, [device.source])
+            and device.online
+        ):
             label = ' '.join(v for v in (name, instrument) if v)[:12]
-            with self.x18() as osc:
-                for strip in dict.fromkeys(
-                    _strip(c) for c in track.channels if c <= 16
-                ):
-                    path = f'{strip}/config/name'
-                    osc.set(path, label)
-                    if osc.query(path) != label:
-                        raise ValueError(f'X18 did not confirm the label for {strip}')
+            for channel in track.channels:
+                if channel > 16:
+                    continue
+                path = f'{_strip(channel)}/config/name'
+                for attempt in range(2):
+                    try:
+                        with self.x18() as osc:
+                            osc.set(path, label)
+                            if osc.query(path) != label:
+                                raise ValueError('label not confirmed')
+                        break
+                    except (OSError, ValueError) as error:
+                        if attempt:
+                            result = models.ActionResult(
+                                ok=True,
+                                message=(
+                                    f'{result.message}. X18 label {channel}: {error}'
+                                ),
+                            )
+        return result
 
     def _stereo(
         self, osc: OscControl, device: PeopleDevice, track: PeopleTrack, enabled: bool
@@ -268,15 +301,35 @@ class People:
         ):
             raise ValueError('Clear one of the different assignments before joining')
         path = _link(first)
-        previous = _switch(osc, path)
-        _set_switch(osc, path, enabled)
+        try:
+            _set_switch(osc, path, enabled)
+        except (OSError, ValueError):
+            if _switch(osc, path) != enabled:
+                raise
         if (pair in tracks) != enabled:
             result = self.recs.set_stereo(
                 device.source, pair if not enabled else [first]
             )
             if not result.ok:
-                _set_switch(osc, path, previous)
-                return result
+                self.recs.snapshot_client.invalidate()
+                fresh = self.recs.status()
+                actual = [
+                    c.channels for c in fresh.channels if c.source_key == device.source
+                ]
+                if (
+                    fresh.service.state != 'connected'
+                    or not fresh.snapshot_available
+                    or (
+                        pair not in actual
+                        if enabled
+                        else not all([c] in actual for c in pair)
+                    )
+                    or _switch(osc, path) != enabled
+                ):
+                    return models.ActionResult(
+                        ok=False,
+                        message=f'Check stereo link and recs tracks. {result.message}',
+                    )
         return models.ActionResult(ok=True, message='Stereo saved')
 
 

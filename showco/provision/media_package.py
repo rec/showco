@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from functools import cached_property
 from pathlib import Path
@@ -134,7 +134,7 @@ def inventory(sources: dict[str, list[Path]], *, verify_media: bool) -> MediaInv
 
 
 @contextmanager
-def open_source(path: Path) -> Iterator[BinaryIO]:
+def open_source(path: Path) -> Generator[BinaryIO]:
     with path.open('rb') as stream:
         yield stream
 
@@ -142,7 +142,7 @@ def open_source(path: Path) -> Iterator[BinaryIO]:
 @contextmanager
 def stage_media(
     selected: MediaInventory, reused: frozenset[str] = frozenset()
-) -> Iterator[Path]:
+) -> Generator[Path]:
     """Copy the inventoried bytes; changing a selected source aborts deployment."""
     with TemporaryDirectory(prefix='showco-media-') as directory:
         root = Path(directory)

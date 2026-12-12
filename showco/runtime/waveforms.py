@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from pathlib import Path
 
@@ -16,6 +16,7 @@ from . import recs_control, recs_snapshot
 
 MAX_WAVEFORM_BATCHES = 80
 MAX_WAVEFORM_EVENTS = 400
+MAX_WAVEFORM_SOURCES = 16
 WAVEFORM_RECONNECT_SECONDS = 1.0
 WAVEFORM_FAILURE_LOG_SECONDS = 60.0
 WAVEFORM_CLOSE_SECONDS = 1.0
@@ -38,7 +39,7 @@ class WaveformBridge:
         self.event_endpoint = event_endpoint or paths.external_event_endpoint()
         self.event_client = event_client or self._event_client
         self.control = control or recs_control.RecsControlClient(self.control_endpoint)
-        self.layouts: dict[str, WaveformLayoutData] = {}
+        self.layouts: OrderedDict[str, WaveformLayoutData] = OrderedDict()
         self.batches: dict[str, deque[WaveformBatchData]] = {}
         self.events: deque[tuple[int, str, WaveformLayoutData | WaveformBatchData]] = (
             deque(maxlen=MAX_WAVEFORM_EVENTS)
@@ -159,6 +160,12 @@ class WaveformBridge:
     def _layout(self, layout: WaveformLayoutData) -> None:
         with self.condition:
             self.layouts[layout.source] = layout
+            self.layouts.move_to_end(layout.source)
+            if len(self.layouts) > MAX_WAVEFORM_SOURCES:
+                retired, _ = self.layouts.popitem(last=False)
+                self.batches.pop(retired, None)
+                # Reset clients too, including those with an up-to-date cursor.
+                self.reset_at = self.changed + 1
             self.batches.pop(layout.source, None)
             self._record('waveform_layout', layout)
 
@@ -167,6 +174,7 @@ class WaveformBridge:
             layout = self.layouts.get(batch.source)
             if layout is None or layout.generation != batch.generation:
                 return
+            self.layouts.move_to_end(batch.source)
             batches = self.batches.setdefault(
                 batch.source, deque(maxlen=MAX_WAVEFORM_BATCHES)
             )

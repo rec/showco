@@ -141,3 +141,30 @@ def test_disconnect_clears_history_and_requests_browser_resynchronization() -> N
             assert bridge.events_since(cursor) == (True, [])
         finally:
             bridge.close()
+
+
+def test_source_churn_retires_old_layouts_and_resyncs_clients(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(waveforms, 'MAX_WAVEFORM_SOURCES', 2)
+    bridge = waveforms.WaveformBridge()
+    for source in ('old', 'quiet'):
+        bridge.receive(
+            rpc.Event(
+                name='waveform_layout',
+                data={**waveform_layout().model_dump(), 'source': source},
+            )
+        )
+    _, _, cursor = bridge.snapshot()
+    bridge.receive(
+        rpc.Event(name='waveform_layout', data=waveform_layout().model_dump())
+    )
+    assert bridge.events_since(cursor) == (True, [])
+    bridge.receive(
+        rpc.Event(
+            name='waveform', data={**waveform_batch().model_dump(), 'source': 'old'}
+        )
+    )
+    layouts, batches, _ = bridge.snapshot()
+    assert [s.source for s in layouts] == ['quiet', 'Mixer']
+    assert not batches

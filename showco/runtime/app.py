@@ -135,11 +135,13 @@ class ShowcoApp:
         )
         self.recording_progress = recording_progress.ProgressMonitor()
         self.recording_inputs = recording_progress.InputMonitor(mixer_specs=mixer_specs)
-        self.people = recs_channels.DeviceInventory(
+        self.main_inputs = recording_progress.InputMonitor(mixer_specs=mixer_specs)
+        self.main_status_lock = threading.Lock()
+        self.device_inventory = recs_channels.DeviceInventory(
             mixer_specs,
             state_directory / 'channel-counts.json' if state_directory else None,
         )
-        self.people_editor = people.People(recs, self.people)
+        self.people_editor = people.People(recs, self.device_inventory)
         self.setlist = setlist.SetListController(
             state_directory / 'setlist.json' if state_directory else None
         )
@@ -193,6 +195,23 @@ class ShowcoApp:
                 }
             )
         return None
+
+    def main_status(self) -> models.ShowStatus:
+        # A slow optional probe must not hide a fresh recorder observation.
+        if (status := self.http_status()) is not None:
+            return status
+        with self.main_status_lock:
+            recs = self.recs.status()
+            return self.unavailable_status().model_copy(
+                update={
+                    'recs': recs,
+                    'people_devices': self.device_inventory.devices(recs),
+                    'recording_inputs': self.main_inputs.observe(recs),
+                    'show_reconnecting': self.show_active and self.show_reconnecting,
+                    'show_stream_error': self.show_stream_error,
+                    'shutdown_recording_confirmed': self.shutdown_recording_confirmed,
+                }
+            )
 
     def unavailable_status(self) -> models.ShowStatus:
         message = 'Live status unavailable; waiting for a fresh observation'
@@ -275,7 +294,7 @@ class ShowcoApp:
             latest = self.latest_status
             if latest is not None:
                 try:
-                    self.people.remember(latest[0].people_devices)
+                    self.device_inventory.remember(latest[0].people_devices)
                 except OSError as error:
                     LOGGER.warning('Cannot save device channel counts: %s', error)
             if latest is not None and self.soundcheck_lock.acquire(blocking=False):
@@ -343,7 +362,7 @@ class ShowcoApp:
         )
         status = models.ShowStatus(
             recs=recs,
-            people_devices=self.people.devices(recs),
+            people_devices=self.device_inventory.devices(recs),
             show_reconnecting=self.show_active and self.show_reconnecting,
             show_stream_error=self.show_stream_error,
             shutdown_recording_confirmed=self.shutdown_recording_confirmed,
@@ -588,20 +607,54 @@ class ShowcoApp:
             if action == 'show-shutdown':
                 if self.streamo is not None:
                     self.streamo_stop()
+                before = self.recs.status()
                 paused = self.recs.pause_recording()
+                self.recs.snapshot_client.invalidate()
                 if isinstance(paused, bool):
                     self.shutdown_recording_confirmed = True
                 else:
                     LOGGER.warning(
                         'Cannot confirm recording stopped: %s', paused.message
                     )
-                if self.music is not None:
-                    result = self.music.stop()
-                    shutdown_requested = result.ok
-                    return result
-                self.poweroff()
-                shutdown_requested = True
-                return models.ActionResult(ok=True, message='Pi shutdown requested')
+                shutdown = (
+                    self.music.stop()
+                    if self.music is not None
+                    else music.request_poweroff(self.poweroff)
+                )
+                shutdown_requested = shutdown.ok
+                if shutdown_requested:
+                    return shutdown
+                self.recs.snapshot_client.invalidate()
+                current = self.recs.status()
+                if (
+                    current.service.state != 'connected'
+                    or not current.snapshot_available
+                ):
+                    detail = 'Recording status unavailable'
+                elif not current.paused:
+                    detail = 'Recording enabled'
+                elif (
+                    paused is True
+                    and not shutdown.unconfirmed
+                    and before.service.state == 'connected'
+                    and before.snapshot_available
+                    and before.instance_token
+                    and before.session_directory
+                    and current.instance_token == before.instance_token
+                    and current.session_directory == before.session_directory
+                ):
+                    resumed = self.recs.action('resume_recording')
+                    self.recs.snapshot_client.invalidate()
+                    detail = (
+                        'Recording resumed'
+                        if resumed.ok
+                        else f'Resume failed: {resumed.message}'
+                    )
+                else:
+                    detail = 'Recording paused'
+                return models.ActionResult(
+                    ok=False, message=f'{shutdown.message}. {detail}'
+                )
             marker = self.recs.action('mark', label='Show end') if was_active else None
             if self.music is not None:
                 if not was_active and self.music.status().mode == 'closing':

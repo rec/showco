@@ -7,6 +7,20 @@ from showco.runtime.mixer import MixerSpec
 
 
 class RecordingProgressTests(unittest.TestCase):
+    def test_new_recorder_or_session_needs_its_own_progress(self) -> None:
+        for field in ('instance_token', 'session_directory'):
+            for count in (1, 2, 3):
+                monitor = recording_progress.ProgressMonitor()
+                monitor.observe(recs(1))
+                self.assertTrue(monitor.observe(recs(2)).ok)
+                replacement = recs(count).model_copy(update={field: 'replacement'})
+                self.assertFalse(monitor.observe(replacement).ok)
+                self.assertTrue(
+                    monitor.observe(
+                        replacement.model_copy(update={'recorded_seconds': count + 1})
+                    ).ok
+                )
+
     def test_flags_recording_that_stops_advancing(self) -> None:
         times = iter([0.0, 1.0, recording_progress.STALL_SECONDS + 2])
         monitor = recording_progress.ProgressMonitor(lambda: next(times))

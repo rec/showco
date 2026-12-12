@@ -67,6 +67,29 @@ def poweroff_pi() -> None:
     )
 
 
+class ShutdownResult(models.ActionResult, frozen=True):
+    unconfirmed: bool = False
+
+
+def request_poweroff(
+    poweroff: Callable[[], None], warning: str | None = None
+) -> ShutdownResult:
+    suffix = f'. {warning}' if warning else ''
+    try:
+        poweroff()
+    except subprocess.TimeoutExpired:
+        return ShutdownResult(
+            ok=False,
+            unconfirmed=True,
+            message=f'Pi shutdown request timed out; poweroff is unconfirmed{suffix}',
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return ShutdownResult(
+            ok=False, message=f'Pi shutdown request failed: {error}{suffix}'
+        )
+    return ShutdownResult(ok=True, message=f'Pi shutdown requested{suffix}')
+
+
 class MusicController:
     def __init__(
         self,
@@ -380,7 +403,7 @@ class MusicController:
         self._require_cleanup_idle()
         return self.closing.finish()
 
-    def stop(self) -> models.ActionResult:
+    def stop(self) -> ShutdownResult:
         try:
             self._close_with_deadline(self.config.fade_seconds, save_stopped=True)
         except (OSError, RuntimeError, ValueError, sounddevice.PortAudioError) as error:
@@ -388,22 +411,7 @@ class MusicController:
             LOGGER.error('%s', warning)
         else:
             warning = None
-        try:
-            self.poweroff()
-        except subprocess.TimeoutExpired:
-            message = 'Pi shutdown request timed out; poweroff is unconfirmed'
-            return models.ActionResult(
-                ok=False, message=f'{message}. {warning}' if warning else message
-            )
-        except (OSError, subprocess.SubprocessError) as error:
-            message = f'Pi shutdown request failed: {error}'
-            return models.ActionResult(
-                ok=False, message=f'{message}. {warning}' if warning else message
-            )
-        message = 'Pi shutdown requested'
-        return models.ActionResult(
-            ok=True, message=f'{message}. {warning}' if warning else message
-        )
+        return request_poweroff(self.poweroff, warning)
 
     def close(self, fade_seconds: float = 0.0) -> None:
         self.usb_routing_stopped.set()

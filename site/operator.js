@@ -13,6 +13,7 @@
     result.textContent = 'Sending…';
     return fetch('/actions', {
       method: 'POST',
+      signal: AbortSignal.timeout(15000),
       headers: {Accept: 'application/json'},
       body: new URLSearchParams(fields),
     }).then(response => {
@@ -22,7 +23,8 @@
       if (request === submission) result.textContent = outcome.message;
       return outcome.ok;
     }).catch(error => {
-      if (request === submission) result.textContent = error.message;
+      if (request === submission) result.textContent = error.name === 'TimeoutError'
+        ? 'No reply. Check show status before retrying.' : error.message;
       return false;
     });
   }
@@ -98,7 +100,7 @@
   }
 
   function poll() {
-    fetch('/status', {cache: 'no-store', signal: AbortSignal.timeout(2000)}).then(response => {
+    fetch('/main-status', {cache: 'no-store', signal: AbortSignal.timeout(2000)}).then(response => {
       if (!response.ok) throw new Error('Status unavailable');
       return response.json();
     }).then(status => {
@@ -106,9 +108,11 @@
       if (main) {
         main.querySelector('[value=show-start]').textContent = state.show_reconnecting
           ? 'Reconnecting' : 'Start show';
+        const fault = state.recording_inputs.find(input => input.fault);
         const recording = state.shutdown_recording_confirmed ? 'Recording stopped'
           : state.recs.service.state !== 'connected' || !state.recs.snapshot_available
-          ? 'Recording status unavailable' : state.recs.paused ? 'Recording paused' : 'Recording enabled';
+          ? 'Recording status unavailable' : state.recs.paused ? 'Recording paused'
+          : fault ? `${fault.name} · ${fault.message}` : 'Recording enabled';
         stop.toggleAttribute('data-twitch-live', state.streamo.ffmpeg_alive &&
           ['streaming', 'muted'].includes(state.streamo.stream_state));
         const stream = state.show_reconnecting ? 'reconnecting'

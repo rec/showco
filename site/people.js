@@ -9,6 +9,7 @@
     instruments: document.getElementById('profile-instruments'),
   };
   const storageKey = 'showco-people-drafts:' + layout.dataset.rehearsal;
+  const unsaved = document.getElementById('unsaved-edits');
   const rows = new Map();
   const peaks = subscribePeaks((source, channels) => {
     for (const entry of rows.values()) {
@@ -19,41 +20,63 @@
   let selected = '';
   let signature = '';
   let sending = false;
-  let drafts = {};
-  try {
-    drafts = JSON.parse(localStorage.getItem(storageKey) || '{}');
-  } catch {
-    results.textContent = 'Could not load unsaved People edits';
-  }
-  for (const draft of Object.values(drafts)) draft.ready = true;
-  const failed = new Set();
+  let revision = 0;
+  const drafts = Object.create(null);
+  const recovered = new Map();
+  const isText = fields => ['people-assign', 'people-profile'].includes(fields.action);
 
-  function persist() {
+  function recover() {
     try {
-      localStorage.setItem(storageKey, JSON.stringify(drafts));
+      for (const id of Object.keys(localStorage)) {
+        if (!id.startsWith(storageKey + ':') && id !== storageKey) continue;
+        const saved = JSON.parse(localStorage.getItem(id));
+        // The original shared collection can include mixer commands. Never replay them.
+        const edits = id === storageKey ? Object.values(saved) : [saved];
+        for (const {fields} of edits) {
+          if (!isText(fields)) continue;
+          const item = id === storageKey ? newId() : id;
+          if (id === storageKey) localStorage.setItem(item, JSON.stringify({fields}));
+          recovered.set(item, fields);
+        }
+        if (id === storageKey) localStorage.removeItem(id);
+      }
+    } catch {
+      results.textContent = 'Could not load unsaved People edits';
+    }
+  }
+  recover();
+
+  function newId() {
+    return storageKey + ':' + crypto.getRandomValues(new Uint32Array(4)).join('-');
+  }
+
+  function persist(edit, remove = false) {
+    if (!edit.id) return;
+    try {
+      if (remove) localStorage.removeItem(edit.id);
+      else localStorage.setItem(edit.id, JSON.stringify({fields: edit.fields}));
     } catch {
       results.textContent = 'Local draft storage is unavailable';
     }
   }
 
   function draft(key, fields, ready = false) {
-    failed.delete(drafts[key]);
-    drafts[key] = {fields, ready};
-    persist();
+    const id = isText(fields) ? drafts[key]?.id ?? newId() : null;
+    drafts[key] = {fields, ready, id};
+    persist(drafts[key]);
     if (ready) flush();
   }
 
   function finish(key) {
-    if (drafts[key]) {
+    if (drafts[key] && !drafts[key].failed) {
       drafts[key].ready = true;
-      persist();
       flush();
     }
   }
 
   async function flush() {
     if (sending || !state || state.error) return;
-    const pending = Object.entries(drafts).find(([, edit]) => edit.ready && !failed.has(edit));
+    const pending = Object.entries(drafts).find(([, edit]) => edit.ready && !edit.failed);
     if (!pending) return;
     const [key, edit] = pending;
     sending = true;
@@ -63,11 +86,20 @@
         headers: {Accept: 'application/json'},
         body: new URLSearchParams(edit.fields),
         keepalive: true,
+        signal: AbortSignal.timeout(12000),
       });
       if (!response.ok) throw Error(`Save failed (${response.status})`);
       const result = await response.json();
       if (!result.ok) throw Error(result.message);
-      if (drafts[key] === edit) delete drafts[key];
+      revision++;
+      if (drafts[key] === edit) {
+        delete drafts[key];
+        persist(edit, true);
+      } else if (drafts[key] && edit.fields.action === 'people-assign') {
+        drafts[key].fields.previous_name = edit.fields.name;
+        drafts[key].fields.previous_instrument = edit.fields.instrument.trim();
+        persist(drafts[key]);
+      }
       if (edit.fields.action === 'people-profile' && 'name' in edit.fields) {
         const previous = edit.fields.musician;
         const name = edit.fields.name.trim();
@@ -78,22 +110,22 @@
             if (fields.action === 'people-assign' && fields.name === previous) {
               fields.name = name;
             }
+            if (fields.previous_name === previous) fields.previous_name = name;
             if (fields.action === 'people-profile' && fields.musician === previous) {
               fields.musician = name;
               delete drafts[draftKey];
               drafts[`profile:${name}:${draftKey.split(':').at(-1)}`] = pendingEdit;
             }
+            persist(pendingEdit);
           }
         }
       }
-      persist();
-      results.textContent = edit.fields.action === 'people-profile' ? '' : result.message;
+      results.textContent = result.message;
     } catch (error) {
-      failed.add(edit);
-      results.textContent = `${error.message}. Your edit is still in this browser.`;
-      sending = false;
-      flush();
-      return;
+      edit.failed = true;
+      const message = error.name === 'TimeoutError' || error.name === 'TypeError'
+        ? 'Save outcome unknown. Check the current values.' : error.message;
+      results.textContent = message + (edit.id ? ' Draft retained.' : '');
     }
     try {
       await refresh();
@@ -212,15 +244,17 @@
         const name = select();
         draft(key, {
           ...fields, action: 'people-assign', name, instrument: instrument.value,
+          previous_name: entry.track.musician, previous_instrument: entry.track.instrument,
         });
       });
       input.addEventListener('blur', () => finish(key));
     }
     mute.addEventListener('click', () => draft(`mute:${key}`, {
-      ...fields, action: 'people-mute', on: !entry.track.muted,
+      ...fields, action: 'people-mute', muted: !entry.track.muted,
     }, true));
     stereo.addEventListener('click', () => draft(`stereo:${key}`, {
-      ...fields, action: 'people-stereo', on: !entry.track.stereo,
+      ...fields, action: 'people-stereo', on: entry.track.link_mismatch
+        ? entry.track.stereo : !entry.track.stereo,
     }, true));
     return row;
   }
@@ -238,7 +272,7 @@
         const section = document.createElement('section');
         section.className = 'people-device';
         const heading = document.createElement('h2');
-        heading.textContent = device.name;
+        heading.textContent = device.name + (device.online ? '' : ' · Offline');
         section.append(heading);
         for (const track of device.tracks) {
           section.append(makeRow(device, track, rows.size));
@@ -258,10 +292,13 @@
         const pendingMute = drafts[`mute:${key}`];
         const pendingStereo = drafts[`stereo:${key}`];
         entry.mute.disabled = !device.online || track.muted === null ||
-          Boolean(pendingMute && !failed.has(pendingMute));
+          Boolean(pendingMute && !pendingMute.failed);
         entry.mute.setAttribute('aria-pressed', track.muted ?? 'false');
         entry.stereo.disabled = !device.online || !track.stereo_editable ||
-          Boolean(pendingStereo && !failed.has(pendingStereo));
+          Boolean(pendingStereo && !pendingStereo.failed);
+        entry.stereo.textContent = track.link_mismatch ? '!' : 'S';
+        entry.stereo.title = track.link_mismatch ? 'Match mixer link to recs tracks' : 'Stereo';
+        entry.stereo.setAttribute('aria-label', entry.stereo.title);
         entry.stereo.setAttribute('aria-pressed', track.stereo);
         entry.musician.disabled = entry.instrument.disabled = !device.online || !!state.error;
         const pending = drafts[key]?.fields;
@@ -275,15 +312,51 @@
       }
     }
     if (selected && Object.hasOwn(state.musicians, selected)) loadProfile(selected);
+    if (recovered.size && !unsaved.childElementCount) {
+      unsaved.hidden = false;
+      for (const [id, fields] of recovered) {
+        const row = document.createElement('div');
+        const assignment = fields.action === 'people-assign';
+        const field = ['name', 'who', 'instruments'].find(f => f in fields);
+        const key = assignment ? `${fields.source}:${fields.channels}`
+          : `profile:${fields.musician}:${field}`;
+        row.textContent = assignment ? `Unsaved ${key}: ${fields.name} · ${fields.instrument} `
+          : `Unsaved ${fields.musician} ${field}: ${fields[field]} `;
+        function discard() {
+          persist({id}, true);
+          recovered.delete(id);
+          row.remove();
+          unsaved.hidden = !recovered.size;
+        }
+        const apply = toggle('Save', 'Save recovered draft');
+        apply.addEventListener('click', () => {
+          const track = rows.get(key)?.track;
+          if (drafts[key] || (assignment && (!track || track.musician !== fields.previous_name ||
+              track.instrument !== fields.previous_instrument))) {
+            results.textContent = 'Track or draft changed. Review and edit the current values.';
+            return;
+          }
+          draft(key, fields, true);
+          discard();
+        });
+        const clear = toggle('Discard', 'Discard recovered draft');
+        clear.addEventListener('click', discard);
+        row.append(apply, clear);
+        unsaved.append(row);
+      }
+    }
     if (state.error) results.textContent = state.error;
   }
 
   async function refresh() {
+    const request = ++revision;
     const response = await fetch('/people-status', {
       cache: 'no-store', signal: AbortSignal.timeout(3000),
     });
     if (!response.ok) throw Error('People status unavailable');
-    state = await response.json();
+    const next = await response.json();
+    if (request !== revision) return;
+    state = next;
     render();
   }
 
@@ -298,10 +371,5 @@
     }
   }
 
-  addEventListener('pagehide', () => {
-    for (const edit of Object.values(drafts)) edit.ready = true;
-    persist();
-    flush();
-  });
   poll();
 })();

@@ -186,7 +186,7 @@ class ServerTests(unittest.TestCase):
             [
                 mock.call('waveform_resync', {}),
                 mock.call('waveform_layout', {'source': 'Mixer'}),
-                mock.call('waveform', {'source': 'Mixer'}),
+                mock.call('waveform', {'source': 'Mixer', 'historical': True}),
             ],
         )
 
