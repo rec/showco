@@ -20,6 +20,7 @@ dependencies = [
     "tqdm>=4.70.0",
     "typing-extensions>=4.10.0",
     "tyro>=1.0.15",
+    "ufor",
 ]
 
 [tool.uv]
@@ -29,6 +30,7 @@ exclude-newer = "1 week"
 reccy = { git = "https://github.com/rec/reccy.git", branch = "main" }
 recs = { git = "https://github.com/rec/recs.git", branch = "main" }
 streamo = { git = "https://github.com/rec/streamo.git", branch = "main" }
+ufor = { git = "https://github.com/rec/ufor.git", branch = "main" }
 
 [project.scripts]
 showco = "showco.cli:main"

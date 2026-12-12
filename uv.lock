@@ -7,11 +7,8 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-11-25T18:13:59.200142Z"
+exclude-newer = "2026-12-05T17:36:09.709978Z"
 exclude-newer-span = "P1W"
-
-[options.exclude-newer-package]
-ty = "2026-12-03T00:00:00Z"
 
 [[package]]
 name = "annotated-types"
@@ -1098,6 +1095,7 @@ dependencies = [
     { name = "tqdm" },
     { name = "typing-extensions" },
     { name = "tyro" },
+    { name = "ufor" },
 ]
 
 [package.dev-dependencies]
@@ -1122,6 +1120,7 @@ requires-dist = [
     { name = "tqdm", specifier = ">=4.70.0" },
     { name = "typing-extensions", specifier = ">=4.10.0" },
     { name = "tyro", specifier = ">=1.0.15" },
+    { name = "ufor", git = "https://github.com/rec/ufor.git?branch=main" },
 ]
 
 [package.metadata.requires-dev]
@@ -1312,8 +1311,8 @@ wheels = [
 
 [[package]]
 name = "ufor"
-version = "0.2.0"
-source = { git = "https://github.com/rec/ufor.git?branch=main#b75d80da58de9caf8de4d231984d03a55de5e78f" }
+version = "0.3.0"
+source = { git = "https://github.com/rec/ufor.git?branch=main#1f08d075c136fe6dacfa96c476c19c9273a8f6a4" }
 dependencies = [
     { name = "pydantic" },
     { name = "reccy" },
