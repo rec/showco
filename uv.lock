@@ -971,8 +971,8 @@ wheels = [
 
 [[package]]
 name = "reccy"
-version = "0.2.1"
-source = { git = "https://github.com/rec/reccy.git?branch=main#56b5cf8ad4922d197fe160e9ee9522126c72a8e5" }
+version = "0.2.2"
+source = { git = "https://github.com/rec/reccy.git?branch=main#4e5bf7117c5014c84d0f594bec2e97dbd3cd534d" }
 dependencies = [
     { name = "pint" },
     { name = "pydantic" },
@@ -983,7 +983,7 @@ dependencies = [
 [[package]]
 name = "recs"
 version = "0.13.1"
-source = { git = "https://github.com/rec/recs.git?branch=main#b4667437bb3f9053461c379f479b88ae9f52ec86" }
+source = { git = "https://github.com/rec/recs.git?branch=main#827a018d475cb6ffeae10644064d3fc0b09258a2" }
 dependencies = [
     { name = "dvice" },
     { name = "humanfriendly" },
@@ -1171,8 +1171,8 @@ wheels = [
 
 [[package]]
 name = "streamo"
-version = "0.2.0"
-source = { git = "https://github.com/rec/streamo.git?branch=main#e137a4ce3f97859174fe3ebf48c8575d9c04570e" }
+version = "0.2.1"
+source = { git = "https://github.com/rec/streamo.git?branch=main#797cb5a2633f67ff524dfd1f55e0e3df82c4f32f" }
 dependencies = [
     { name = "google-auth" },
     { name = "google-auth-oauthlib" },
@@ -1301,8 +1301,8 @@ wheels = [
 
 [[package]]
 name = "ufor"
-version = "0.3.0"
-source = { git = "https://github.com/rec/ufor.git?branch=main#d591a296c422327861f92e75bbae1ec27204bf23" }
+version = "0.3.1"
+source = { git = "https://github.com/rec/ufor.git?branch=main#fbe9558b3b2f7bc24915ce716d688fed5596d3e1" }
 dependencies = [
     { name = "pydantic" },
     { name = "reccy" },
