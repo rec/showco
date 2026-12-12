@@ -3,20 +3,27 @@ from __future__ import annotations
 from pathlib import Path
 
 from reccy.protocol import rpc
+from reccy.services import paths
+from reccy.services.lyte import LYTE_SERVICE
 
 from . import models
 
-CONTROL_ENDPOINT = Path.home() / '.local/state/lyte/gui.sock'
 LIGHT_TEST_LEVEL = 30.0
 LIGHT_TEST_DURATION = 1.0
 
 
 class LyteClient:
     def __init__(
-        self, *, enabled: bool, control_endpoint: Path = CONTROL_ENDPOINT
+        self, *, enabled: bool, control_endpoint: Path | str | None = None
     ) -> None:
         self.enabled = enabled
-        self.control_endpoint = control_endpoint
+        self.control_endpoint = (
+            control_endpoint
+            if control_endpoint is not None
+            else paths.service_paths(
+                LYTE_SERVICE, paths.current_platform()
+            ).control_endpoint
+        )
 
     def status(self) -> models.LyteStatus:
         if not self.enabled:
@@ -93,7 +100,13 @@ class LyteClient:
             ValueError,
         ) as error:
             return models.ActionResult(ok=False, message=f'lyte test failed: {error}')
-        if isinstance(result, dict) and result.get('state') == 'queued':
+        if (
+            isinstance(result, dict)
+            and result.get('state') == 'queued'
+            and result.get('level') == LIGHT_TEST_LEVEL
+            and not isinstance(result.get('duration'), bool)
+            and result.get('duration') == LIGHT_TEST_DURATION
+        ):
             return models.ActionResult(ok=True, message='lyte light test queued')
         return models.ActionResult(ok=False, message='lyte did not queue light test')
 

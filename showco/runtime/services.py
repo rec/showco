@@ -10,7 +10,9 @@ import tyro
 from pydantic import BaseModel, Field
 from reccy import reccy
 from reccy.services import controller, paths, spec
+from reccy.services.lyte import LYTE_SERVICE
 from reccy.services.models import DaemonMetadata, Platform, ServiceSpec, StatusResult
+from recs.daemon.spec import RECS_SERVICE
 from streamo.config import STREAMO_SERVICE
 
 from ..deployment import machine_role
@@ -18,8 +20,6 @@ from . import gui_schema, models
 
 PROJECT_ROOT = Path(__file__).parent.parent.parent
 SHOWCO_SERVICE = spec.load(PROJECT_ROOT / 'showco/service.toml')
-RECS_SERVICE = spec.load(PROJECT_ROOT.parent / 'recs/recs/daemon/service.toml')
-LYTE_SERVICE = spec.load(PROJECT_ROOT.parent / 'lyte/lyte/service.toml')
 SERVICES = {
     'lyte': LYTE_SERVICE,
     'recs': RECS_SERVICE,

@@ -4,6 +4,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from reccy.services.models import Platform
+
 from showco.runtime.lyte import LyteClient
 
 
@@ -55,7 +57,7 @@ class LyteClientTests(unittest.TestCase):
 
     def test_test_returns_queued_result(self) -> None:
         client = mock.Mock()
-        client.call.return_value = {'state': 'queued'}
+        client.call.return_value = {'state': 'queued', 'level': 30, 'duration': 1}
         with mock.patch('showco.runtime.lyte.rpc.Client', return_value=client):
             result = LyteClient(enabled=True).test()
 
@@ -76,6 +78,23 @@ class LyteClientTests(unittest.TestCase):
         self.assertEqual(
             status.service.last_error, 'Selection failed: night: cannot prepare'
         )
+
+    def test_windows_uses_the_service_pipe(self) -> None:
+        with mock.patch(
+            'showco.runtime.lyte.paths.current_platform', return_value=Platform.windows
+        ):
+            client = LyteClient(enabled=True)
+        self.assertEqual(client.control_endpoint, r'\\.\pipe\lyte')
+
+    def test_wrong_or_missing_light_test_parameters_are_rejected(self) -> None:
+        client = LyteClient(enabled=True)
+        for reply in [
+            {'state': 'queued'},
+            {'state': 'queued', 'level': 0.3, 'duration': 1},
+            {'state': 'queued', 'level': 30, 'duration': True},
+        ]:
+            with mock.patch.object(client, '_call', return_value=reply):
+                self.assertFalse(client.test().ok)
 
     def test_invalid_test_reply_is_an_error(self) -> None:
         client = mock.Mock()
