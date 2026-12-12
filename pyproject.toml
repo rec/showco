@@ -12,11 +12,13 @@ classifiers = [
 dependencies = [
     "jinja2>=3.1.6",
     "numpy",
+    "packaging",
     "pydantic>=2.13.4",
     "reccy>=0.2.2",
     "recs>=0.13.2",
     "sounddevice",
     "streamo>=0.2.1",
+    "tomlkit>=0.15.2",
     "tqdm>=4.70.0",
     "typing-extensions>=4.10.0",
     "tyro>=1.0.15",
