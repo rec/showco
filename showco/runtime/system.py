@@ -37,10 +37,10 @@ class SystemMonitor:
         )
 
     def _temperature(self) -> tuple[float | None, str | None]:
-        if not self.temperature_path.exists():
-            return None, 'temperature sensor unavailable'
         try:
             value = int(self.temperature_path.read_text().strip())
+        except FileNotFoundError:
+            return None, 'temperature sensor unavailable'
         except ValueError:
             return None, 'temperature sensor is invalid'
         except OSError as e:
@@ -49,13 +49,14 @@ class SystemMonitor:
 
     def _cpu(self) -> tuple[float | None, str | None]:
         try:
-            fields = self.stat_path.read_text().splitlines()[0].split()
+            with self.stat_path.open() as counters_file:
+                fields = counters_file.readline().split()
             if not fields or fields[0] != 'cpu' or len(fields) < 5:
                 raise ValueError
             counters = [int(v) for v in fields[1:9]]
             if any(v < 0 for v in counters):
                 raise ValueError
-        except (IndexError, ValueError):
+        except ValueError:
             return None, 'CPU counters are invalid'
         except FileNotFoundError:
             return None, 'CPU counters are unavailable'
@@ -77,13 +78,16 @@ class SystemMonitor:
     def _memory(self) -> tuple[int | None, int | None, str | None]:
         try:
             values = {}
-            for line in self.meminfo_path.read_text().splitlines():
-                name, separator, value = line.partition(':')
-                if separator and name in {'MemTotal', 'MemAvailable'}:
-                    fields = value.split()
-                    if len(fields) != 2 or fields[1] != 'kB':
-                        raise ValueError
-                    values[name] = int(fields[0]) * 1024
+            with self.meminfo_path.open() as meminfo:
+                for line in meminfo:
+                    name, separator, value = line.partition(':')
+                    if separator and name in {'MemTotal', 'MemAvailable'}:
+                        fields = value.split()
+                        if len(fields) != 2 or fields[1] != 'kB':
+                            raise ValueError
+                        values[name] = int(fields[0]) * 1024
+                        if len(values) == 2:
+                            break
             total = values['MemTotal']
             available = values['MemAvailable']
             if total <= 0 or available < 0 or available > total:

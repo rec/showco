@@ -438,7 +438,9 @@ class RecsTests(unittest.TestCase):
         layouts, batches, changed = bridge.snapshot()
 
         self.assertEqual(layouts, [layout])
-        self.assertEqual(batches, [batch])
+        self.assertEqual(
+            [WaveformBatchData.model_validate_json(b) for b in batches], [batch]
+        )
         self.assertEqual(changed, 2)
 
     def test_waveform_bridge_discards_wrong_generation(self) -> None:
@@ -468,7 +470,7 @@ class RecsTests(unittest.TestCase):
 
         _, batches, _ = bridge.snapshot()
 
-        self.assertEqual([b.sequence for b in batches], [1, 2])
+        self.assertEqual([json.loads(b)['sequence'] for b in batches], [1, 2])
 
     def test_waveform_bridge_marks_evicted_event_history_as_missed(self) -> None:
         with mock.patch.object(waveforms, 'MAX_WAVEFORM_EVENTS', 2):

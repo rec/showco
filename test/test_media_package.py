@@ -1,4 +1,5 @@
 import os
+from io import IOBase
 from pathlib import Path
 from unittest import mock
 
@@ -32,6 +33,40 @@ def test_version_depends_on_bytes_and_preserves_inbox(tmp_path: Path) -> None:
             pytest.fail('Changed media must not reach transfer')
 
 
+def test_verified_media_closes_each_source_before_opening_the_next(
+    tmp_path: Path,
+) -> None:
+    sources = [tmp_path / f'{i}.jpg' for i in range(12)]
+    for path in sources:
+        path.write_bytes(path.name.encode())
+    opened = []
+    original = Path.open
+
+    def open_one(path: Path, mode: str = 'r', **kwargs: object) -> IOBase:
+        if path not in sources:
+            return original(path, mode, **kwargs)
+        assert not opened or opened[-1].closed
+        stream = original(path, mode, **kwargs)
+        opened.append(stream)
+        return stream
+
+    with mock.patch.object(Path, 'open', new=open_one):
+        selected = inventory({'photos': sources}, verify_media=True)
+        reused = frozenset(['photos/000/0.jpg'])
+        with stage_media(selected, reused) as root:
+            assert not (root / 'photos/000/0.jpg').exists()
+            assert (root / 'photos/011/11.jpg').read_bytes() == b'11.jpg'
+            assert all(s.closed for s in opened)
+            assert len(opened) == 2 * len(sources)
+
+    sources[0].write_bytes(b'x.jpg')
+    with (
+        pytest.raises(ValueError, match='changed after preflight'),
+        stage_media(selected, reused),
+    ):
+        pytest.fail('A reused source changed')
+
+
 def test_inventory_reports_all_missing_files(tmp_path: Path) -> None:
     from reccy.runtime.asset_sets import AssetPreparationError
 
@@ -56,7 +91,7 @@ def test_metadata_mode_uses_size_and_mtime_without_hashing(tmp_path: Path) -> No
     accessed, modified = 1_600_000_000_000_000_000, 1_600_000_001_000_000_000
     os.utime(source, ns=(accessed, modified))
     sources = {'movie': [source]}
-    with mock.patch('showco.provision.media_package.prepare_assets') as hash_assets:
+    with mock.patch('showco.provision.media_package.stream_identity') as hash_assets:
         selected = inventory(sources, verify_media=False)
         source.write_bytes(b'new')
         os.utime(source, ns=(accessed + 10, modified))

@@ -8,7 +8,6 @@ from functools import cached_property
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
-from typing import BinaryIO
 
 import tomlkit
 from pydantic import BaseModel
@@ -16,9 +15,10 @@ from reccy.runtime.asset_sets import (
     AssetFailure,
     AssetPreparationError,
     PackageManifest,
-    prepare_assets,
+    stream_identity,
     write_package,
 )
+from reccy.runtime.assets import AssetIdentityMismatch
 
 
 class FileMetadata(BaseModel, frozen=True):
@@ -122,8 +122,16 @@ def inventory(sources: dict[str, list[Path]], *, verify_media: bool) -> MediaInv
         )
     manifest = None
     if verify_media:
-        with prepare_assets({n: open_source(p) for n, p in files.items()}) as prepared:
-            manifest = PackageManifest(files=prepared.identities)
+        identities = {}
+        for name, path in files.items():
+            try:
+                with path.open('rb') as stream:
+                    identities[name] = stream_identity(stream)
+            except OSError as error:
+                failures.append(AssetFailure(label=name, error=type(error).__name__))
+        if failures:
+            raise AssetPreparationError(failures)
+        manifest = PackageManifest(files=identities)
     return MediaInventory(
         sources=files,
         metadata=metadata,
@@ -131,12 +139,6 @@ def inventory(sources: dict[str, list[Path]], *, verify_media: bool) -> MediaInv
         manifest=manifest,
         targets=targets,
     )
-
-
-@contextmanager
-def open_source(path: Path) -> Generator[BinaryIO]:
-    with path.open('rb') as stream:
-        yield stream
 
 
 @contextmanager
@@ -149,22 +151,26 @@ def stage_media(
         for name in selected.directories:
             (root / name).mkdir(parents=True, exist_ok=True)
         if selected.manifest is not None:
-            with prepare_assets(
-                {n: open_source(p) for n, p in selected.sources.items()}
-            ) as prepared:
-                if prepared.identities != selected.manifest.files:
-                    raise ValueError('Media source changed after preflight')
-                write_package(
-                    root,
-                    {n: s for n, s in prepared.streams.items() if n not in reused},
-                    PackageManifest(
-                        files={
-                            n: i
-                            for n, i in prepared.identities.items()
-                            if n not in reused
-                        }
-                    ),
-                )
+            # Verify against preflight one member at a time. write_package
+            # checks the copied bytes, so only reused files need a separate hash.
+            for name, identity in selected.manifest.files.items():
+                with selected.sources[name].open('rb') as stream:
+                    if name in reused:
+                        if stream_identity(stream) != identity:
+                            raise ValueError(
+                                f'Media source changed after preflight: {name}'
+                            )
+                        continue
+                    try:
+                        write_package(
+                            root,
+                            {name: stream},
+                            PackageManifest(files={name: identity}),
+                        )
+                    except AssetIdentityMismatch as error:
+                        raise ValueError(
+                            f'Media source changed after preflight: {name}'
+                        ) from error
             (root / 'asset-manifest.toml').write_bytes(selected.manifest_bytes)
             (root / 'SHA256SUMS').write_bytes(selected.checksum_bytes)
         else:

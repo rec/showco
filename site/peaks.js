@@ -24,7 +24,7 @@ function peakText(peak) {
 function subscribePeaks(render) {
   const sources = new Map();
   const generations = new Map();
-  const events = new EventSource('/waveforms');
+  const events = new EventSource('/waveforms?history=0');
 
   events.addEventListener('waveform_layout', event => {
     const {source, generation} = JSON.parse(event.data);
@@ -57,7 +57,13 @@ function subscribePeaks(render) {
               Math.abs(track.minimum[index][bucket]), Math.abs(track.maximum[index][bucket]));
           }
         }
-        channels.set(channel, {peak, updated});
+        const entry = channels.get(channel);
+        if (entry) {
+          entry.peak = peak;
+          entry.updated = updated;
+        } else {
+          channels.set(channel, {peak, updated});
+        }
       });
     }
     render(batch.source, channels);

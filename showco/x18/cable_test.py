@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import mmap
 import re
 import shutil
 import socket
@@ -9,7 +10,7 @@ import threading
 from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from functools import partial
-from math import ceil, isfinite, pi
+from math import ceil, gcd, isfinite, pi
 from pathlib import Path
 from tempfile import TemporaryDirectory, gettempdir
 from time import monotonic
@@ -29,7 +30,7 @@ from ..runtime.recs import RecsClient
 
 DEFAULT_CHANNELS = '9-14'
 DEFAULT_SENDS = '1-6'
-TONE_FREQUENCY = 110.0
+TONE_FREQUENCY = 110
 TONE_SECONDS = 3.0
 MAX_DURATION_SECONDS = 300.0
 ANALYSIS_MARGIN_SECONDS = 0.25
@@ -272,7 +273,8 @@ class CableTester:
         ] = X18OscClient,
         query_devices: Callable[[], Sequence[DeviceDict]] | None = None,
         round_trip: Callable[
-            [str, int, int, np.ndarray], AbstractContextManager[np.ndarray]
+            [str, int, int, np.ndarray],
+            AbstractContextManager[Callable[[int], np.ndarray]],
         ]
         | None = None,
     ) -> None:
@@ -360,12 +362,12 @@ class CableTester:
                 routing.enable_sends()
                 with self.round_trip(
                     device, source_channel, sample_rate, tone
-                ) as recorded:
+                ) as read_channel:
                     for channel in channels:
                         if self.cancelled.is_set():
                             raise InterruptedError('Cable test canceled by Main')
                         result = analyze(
-                            channel, tone, recorded[:, channel - 1], sample_rate
+                            channel, tone, read_channel(channel), sample_rate
                         )
                         results.append(result)
                         if not result.passed and progress is not None:
@@ -481,8 +483,11 @@ def find_audio_device(
 def sine_wave(sample_rate: int, duration_seconds: float = TONE_SECONDS) -> np.ndarray:
     validate_duration(duration_seconds)
     frames = round(duration_seconds * sample_rate)
-    times = np.arange(frames, dtype=np.float32) / sample_rate
-    tone = (TONE_AMPLITUDE * np.sin(2 * pi * TONE_FREQUENCY * times)).astype(np.float32)
+    tone = np.arange(frames, dtype=np.float32)
+    tone /= sample_rate
+    tone *= 2 * pi * TONE_FREQUENCY
+    np.sin(tone, out=tone)
+    tone *= TONE_AMPLITUDE
     fade_frames = min(round(0.05 * sample_rate), frames // 2)
     fade = np.linspace(0.0, 1.0, fade_frames, dtype=np.float32)
     tone[:fade_frames] *= fade
@@ -498,8 +503,11 @@ def audio_round_trip(
     tone: np.ndarray,
     *,
     cancelled: threading.Event | None = None,
-) -> Generator[np.ndarray]:
-    required = tone.size * X18_CHANNELS * 10 + TEMPORARY_STORAGE_RESERVE_BYTES
+) -> Generator[Callable[[int], np.ndarray]]:
+    seconds = ceil(tone.size / sample_rate)
+    required = (
+        tone.size + seconds * sample_rate
+    ) * X18_CHANNELS * 3 + TEMPORARY_STORAGE_RESERVE_BYTES
     temporary_root = Path(gettempdir())
     free = shutil.disk_usage(temporary_root).free
     if free < required:
@@ -535,7 +543,7 @@ def audio_round_trip(
                 '-r',
                 str(sample_rate),
                 '-d',
-                str(ceil(tone.size / sample_rate)),
+                str(seconds),
                 str(recorded_path),
             ],
             stderr=subprocess.PIPE,
@@ -584,20 +592,30 @@ def audio_round_trip(
         expected_bytes = tone.size * X18_CHANNELS * 3
         if recorded_path.stat().st_size < expected_bytes:
             raise ValueError('X18 recorded fewer frames than requested')
-        decoded = np.memmap(
-            path / 'recorded.f32',
-            dtype=np.float32,
-            mode='w+',
-            shape=(tone.size, X18_CHANNELS),
-        )
-        with recorded_path.open('rb') as recording:
-            for start in range(0, tone.size, AUDIO_BLOCK_FRAMES):
-                if cancelled is not None and cancelled.is_set():
-                    raise InterruptedError('Cable test canceled by Main')
-                count = min(AUDIO_BLOCK_FRAMES, tone.size - start)
-                data = recording.read(count * X18_CHANNELS * 3)
-                decoded[start : start + count] = decode_s24le(data)
-        yield decoded
+        # Keep the interleaved recording packed. Decode just the input being
+        # analyzed, in bounded blocks so Main can interrupt a long test.
+        with (
+            recorded_path.open('rb') as recording,
+            mmap.mmap(
+                recording.fileno(), expected_bytes, access=mmap.ACCESS_READ
+            ) as raw,
+        ):
+
+            def read_channel(channel: int) -> np.ndarray:
+                decoded = np.empty(tone.size, dtype=np.float32)
+                frames = np.frombuffer(raw, dtype=np.uint8).reshape(-1, X18_CHANNELS, 3)
+                try:
+                    for start in range(0, tone.size, AUDIO_BLOCK_FRAMES):
+                        if cancelled is not None and cancelled.is_set():
+                            raise InterruptedError('Cable test canceled by Main')
+                        block = slice(start, start + AUDIO_BLOCK_FRAMES)
+                        decoded[block] = decode_s24le(frames[block, channel - 1])
+                finally:
+                    # A cancellation traceback must not keep the mapping open.
+                    del frames
+                return decoded
+
+            yield read_channel
 
 
 def _audio_result(
@@ -626,17 +644,14 @@ def encode_s24le(samples: np.ndarray) -> bytes:
     return encoded.tobytes()
 
 
-def decode_s24le(data: bytes) -> np.ndarray:
-    encoded = np.frombuffer(data, dtype=np.uint8)
-    if encoded.size % (X18_CHANNELS * 3):
-        raise ValueError('X18 recorded an invalid sample size')
+def decode_s24le(encoded: np.ndarray) -> np.ndarray:
+    # Sign-extend the high byte before shifting.
     values = (
-        encoded[0::3].astype(np.int32)
-        | encoded[1::3].astype(np.int32) << 8
-        | encoded[2::3].astype(np.int32) << 16
+        encoded[..., 0]
+        | encoded[..., 1].astype(np.int32) << 8
+        | encoded[..., 2].view(np.int8).astype(np.int32) << 16
     )
-    values[values >= 1 << 23] -= 1 << 24
-    return values.reshape(-1, X18_CHANNELS).astype(np.float32) / (1 << 23)
+    return values.astype(np.float32) / (1 << 23)
 
 
 def analyze(
@@ -648,17 +663,23 @@ def analyze(
     if recorded.shape != sent.shape:
         raise ValueError('X18 recorded an unexpected number of frames')
     margin = round(ANALYSIS_MARGIN_SECONDS * sample_rate)
-    signal = recorded[margin:-margin].astype(np.float64)
-    peak = float(np.max(np.abs(signal)))
-    signal -= np.mean(signal)
-    positions = np.arange(signal.size, dtype=np.float64) / sample_rate
-    sine = np.sin(2 * pi * TONE_FREQUENCY * positions)
-    cosine = np.cos(2 * pi * TONE_FREQUENCY * positions)
-    sine_amplitude = 2 * float(np.dot(signal, sine)) / signal.size
-    cosine_amplitude = 2 * float(np.dot(signal, cosine)) / signal.size
+    signal = recorded[margin:-margin]
+    peak = float(max(abs(signal.min()), abs(signal.max())))
+    # Sum equal phases before projecting onto one repeating reference block.
+    period = sample_rate // gcd(TONE_FREQUENCY, sample_rate)
+    whole, tail = divmod(signal.size, period)
+    end = whole * period
+    folded = signal[:end].reshape(whole, period).sum(axis=0, dtype=np.float64)
+    mean = signal.mean(dtype=np.float64)
+    folded -= whole * mean
+    folded[:tail] += signal[end:] - mean
+    angles = np.arange(period) * (2 * pi * TONE_FREQUENCY / sample_rate)
+    sine_amplitude = 2 * float(np.dot(folded, np.sin(angles))) / signal.size
+    cosine_amplitude = 2 * float(np.dot(folded, np.cos(angles))) / signal.size
     tone_rms = float(np.hypot(sine_amplitude, cosine_amplitude) / np.sqrt(2))
-    rms = float(np.sqrt(np.mean(np.square(signal))))
-    sent_rms = float(np.sqrt(np.mean(np.square(sent[margin:-margin]))))
+    rms = float(np.std(signal, dtype=np.float64, mean=mean))
+    reference = sent[margin:-margin]
+    sent_rms = float(np.sqrt(np.dot(reference, reference) / reference.size))
     similarity = min(1.0, tone_rms / rms) if rms else 0.0
     level_ratio = tone_rms / sent_rms if sent_rms else 0.0
     signal_gaps = find_signal_gaps(recorded, sample_rate)

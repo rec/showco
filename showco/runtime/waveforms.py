@@ -4,6 +4,7 @@ import threading
 import time
 from collections import OrderedDict, deque
 from collections.abc import Callable
+from itertools import islice
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -40,10 +41,9 @@ class WaveformBridge:
         self.event_client = event_client or self._event_client
         self.control = control or recs_control.RecsControlClient(self.control_endpoint)
         self.layouts: OrderedDict[str, WaveformLayoutData] = OrderedDict()
-        self.batches: dict[str, deque[WaveformBatchData]] = {}
-        self.events: deque[tuple[int, str, WaveformLayoutData | WaveformBatchData]] = (
-            deque(maxlen=MAX_WAVEFORM_EVENTS)
-        )
+        # History and live subscribers share one encoded payload per batch.
+        self.batches: dict[str, deque[bytes]] = {}
+        self.events: deque[tuple[int, str, bytes]] = deque(maxlen=MAX_WAVEFORM_EVENTS)
         self.condition = threading.Condition()
         self.changed = 0
         self.reset_at = 0
@@ -75,11 +75,15 @@ class WaveformBridge:
         if self.thread is not None:
             self.thread.join(WAVEFORM_CLOSE_SECONDS)
 
-    def snapshot(self) -> tuple[list[WaveformLayoutData], list[WaveformBatchData], int]:
+    def snapshot(
+        self, *, history: bool = True
+    ) -> tuple[list[WaveformLayoutData], list[bytes], int]:
         with self.condition:
             return (
                 list(self.layouts.values()),
-                [b for batches in self.batches.values() for b in batches],
+                [b for batches in self.batches.values() for b in batches]
+                if history
+                else [],
                 self.changed,
             )
 
@@ -89,15 +93,15 @@ class WaveformBridge:
                 self.condition.wait(timeout)
             return self.changed
 
-    def events_since(
-        self, changed: int
-    ) -> tuple[bool, list[tuple[int, str, WaveformLayoutData | WaveformBatchData]]]:
+    def events_since(self, changed: int) -> tuple[bool, list[tuple[int, str, bytes]]]:
         with self.condition:
             if changed < self.reset_at:
                 return True, []
             if self.events and changed < self.events[0][0] - 1:
                 return True, []
-            return False, [event for event in self.events if event[0] > changed]
+            events = list(islice(reversed(self.events), self.changed - changed))
+            events.reverse()
+            return False, events
 
     def receive(self, event: rpc.Event) -> None:
         try:
@@ -167,7 +171,7 @@ class WaveformBridge:
                 # Reset clients too, including those with an up-to-date cursor.
                 self.reset_at = self.changed + 1
             self.batches.pop(layout.source, None)
-            self._record('waveform_layout', layout)
+            self._record('waveform_layout', layout.model_dump_json().encode())
 
     def _batch(self, batch: WaveformBatchData) -> None:
         with self.condition:
@@ -175,13 +179,13 @@ class WaveformBridge:
             if layout is None or layout.generation != batch.generation:
                 return
             self.layouts.move_to_end(batch.source)
-            batches = self.batches.setdefault(
-                batch.source, deque(maxlen=MAX_WAVEFORM_BATCHES)
-            )
-            batches.append(batch)
-            self._record('waveform', batch)
+            if batch.source not in self.batches:
+                self.batches[batch.source] = deque(maxlen=MAX_WAVEFORM_BATCHES)
+            data = batch.model_dump_json().encode()
+            self.batches[batch.source].append(data)
+            self._record('waveform', data)
 
-    def _record(self, name: str, data: WaveformLayoutData | WaveformBatchData) -> None:
+    def _record(self, name: str, data: bytes) -> None:
         self.changed += 1
         self.events.append((self.changed, name, data))
         self.condition.notify_all()

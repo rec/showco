@@ -87,6 +87,8 @@
     };
 
     function showPeak(entry, peak) {
+      if (entry.peak === peak) return;
+      entry.peak = peak;
       const db = Math.max(peakScale.floor, Math.min(0, peakDb(peak)));
       entry.meter.value = db;
       entry.bar.style.setProperty('--peak-empty', `${100 - peakScale.display(db)}%`);
@@ -106,8 +108,9 @@
     }).then(status => {
       state = status;
       if (main) {
-        main.querySelector('[value=show-start]').textContent = state.show_reconnecting
-          ? 'Reconnecting' : 'Start show';
+        const start = main.querySelector('[value=show-start]');
+        const label = state.show_reconnecting ? 'Reconnecting' : 'Start show';
+        if (start.textContent !== label) start.textContent = label;
         const fault = state.recording_inputs.find(input => input.fault);
         const recording = state.shutdown_recording_confirmed ? 'Recording stopped'
           : state.recs.service.state !== 'connected' || !state.recs.snapshot_available

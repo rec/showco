@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import shutil
 import socket
 import threading
@@ -63,7 +62,7 @@ class ShowcoHandler(BaseHTTPRequestHandler):
     rehearsal_mode: ClassVar[bool] = False
 
     def do_GET(self) -> None:
-        if self.path == '/waveforms':
+        if self.path in {'/waveforms', '/waveforms?history=0'}:
             self._waveforms()
             return
         server = cast(ShowcoServer, self.server)
@@ -83,7 +82,10 @@ class ShowcoHandler(BaseHTTPRequestHandler):
 
     def _do_get(self) -> None:
         if self.path == '/main-status':
-            self._json(self.app.main_status())
+            status = self.app.main_status()
+            self._json_bytes(
+                status.model_dump_json(include=MAIN_STATUS_FIELDS).encode()
+            )
             return
         if self.path == '/people-status':
             self._json(self.app.people_editor.status())
@@ -189,11 +191,11 @@ class ShowcoHandler(BaseHTTPRequestHandler):
                     continue
                 missed, events = bridge.events_since(changed)
                 if missed:
-                    self._waveform_event('waveform_resync', {})
+                    self._waveform_event('waveform_resync', b'{}')
                     changed = self._waveform_snapshot(bridge)
                     continue
                 for _, name, event in events:
-                    self._waveform_event(name, event.model_dump())
+                    self._waveform_event(name, event)
                 changed = events[-1][0] if events else updated
         except (BrokenPipeError, ConnectionResetError, OSError):
             return
@@ -201,16 +203,15 @@ class ShowcoHandler(BaseHTTPRequestHandler):
             server.waveform_slots.release()
 
     def _waveform_snapshot(self, bridge: WaveformBridge) -> int:
-        layouts, batches, changed = bridge.snapshot()
+        layouts, batches, changed = bridge.snapshot(history=self.path == '/waveforms')
         for layout in layouts:
-            self._waveform_event('waveform_layout', layout.model_dump())
+            self._waveform_event('waveform_layout', layout.model_dump_json().encode())
         for batch in batches:
-            self._waveform_event('waveform', {**batch.model_dump(), 'historical': True})
+            self._waveform_event('waveform', batch[:-1] + b',"historical":true}')
         return changed
 
-    def _waveform_event(self, name: str, data: dict[str, object]) -> None:
-        message = f'event: {name}\ndata: {json.dumps(data, separators=(",", ":"))}\n\n'
-        self.wfile.write(message.encode())
+    def _waveform_event(self, name: str, data: bytes) -> None:
+        self.wfile.write(b'event: %s\ndata: %s\n\n' % (name.encode(), data))
         self.wfile.flush()
 
     def do_POST(self) -> None:
@@ -308,7 +309,9 @@ class ShowcoHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _json(self, value: BaseModel) -> None:
-        data = value.model_dump_json().encode()
+        self._json_bytes(value.model_dump_json().encode())
+
+    def _json_bytes(self, data: bytes) -> None:
         self.send_response(200)
         self.send_header('Cache-Control', 'no-store')
         self.send_header('Content-Type', 'application/json; charset=utf-8')
@@ -526,3 +529,14 @@ def _download_diagnostics(handler: ShowcoHandler) -> None:
         handler.end_headers()
         with archive.open('rb') as source:
             shutil.copyfileobj(source, handler.wfile, length=65536)
+
+
+MAIN_STATUS_FIELDS = {
+    'recs': {'service': {'state'}, 'paused': True, 'snapshot_available': True},
+    'streamo': {'stream_state', 'ffmpeg_alive'},
+    'show_reconnecting': True,
+    'show_stream_error': True,
+    'shutdown_recording_confirmed': True,
+    'people_devices': True,
+    'recording_inputs': True,
+}

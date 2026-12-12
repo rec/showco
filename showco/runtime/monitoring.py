@@ -20,13 +20,6 @@ MONITORING_DIRECTORY = Path.home() / '.local/state/showco/monitoring'
 LOGGER = logging.get_logger(__name__)
 
 
-class MonitoringSample(BaseModel, frozen=True):
-    time: datetime
-    system: models.SystemStatus
-    disk: models.RecordingDiskStatus | None = None
-    errors: dict[str, str] = Field(default_factory=dict)
-
-
 class MonitoringRecord(BaseModel, frozen=True):
     started_at: datetime
     ended_at: datetime
@@ -43,6 +36,80 @@ class MonitoringRecord(BaseModel, frozen=True):
     disk_alert_occurred: bool = False
     disk_pause_occurred: bool = False
     errors: dict[str, str] = Field(default_factory=dict)
+
+
+class MonitoringMinute:
+    """Retain running totals and the latest disk for the current minute."""
+
+    def __init__(self, now: datetime) -> None:
+        self.minute = now.replace(second=0, microsecond=0)
+        self.start = self.end = now
+        self.count = self.cpu_count = self.memory_count = 0
+        self.cpu_sum = 0.0
+        self.cpu_peak: float | None = None
+        self.memory_sum = 0
+        self.memory_peak: int | None = None
+        self.memory_total: int | None = None
+        self.disk: models.RecordingDiskStatus | None = None
+        self.free: dict[str, int] = {}
+        self.alert = self.paused = False
+        self.errors: dict[str, str] = {}
+
+    def add(
+        self,
+        now: datetime,
+        system: models.SystemStatus,
+        disk: models.RecordingDiskStatus | None,
+        errors: dict[str, str],
+    ) -> None:
+        self.end = now
+        self.count += 1
+        self.errors.update(errors)
+        if (cpu := system.cpu_percent) is not None:
+            self.cpu_sum += cpu
+            self.cpu_count += 1
+            self.cpu_peak = cpu if self.cpu_peak is None else max(cpu, self.cpu_peak)
+        if (memory := system.memory_used_bytes) is not None:
+            self.memory_sum += memory
+            self.memory_count += 1
+            self.memory_peak = (
+                memory if self.memory_peak is None else max(memory, self.memory_peak)
+            )
+        if system.memory_total_bytes is not None:
+            self.memory_total = system.memory_total_bytes
+        if disk is not None:
+            self.disk = disk
+            self.free[disk.path] = min(
+                disk.free_bytes, self.free.get(disk.path, disk.free_bytes)
+            )
+            self.alert |= disk.alert_active
+            self.paused |= disk.paused_for_disk_space
+
+    def record(self) -> MonitoringRecord:
+        disk = self.disk
+        return MonitoringRecord(
+            started_at=self.start,
+            ended_at=self.end,
+            sample_count=self.count,
+            cpu_average_percent=self.cpu_sum / self.cpu_count
+            if self.cpu_count
+            else None,
+            cpu_peak_percent=self.cpu_peak,
+            memory_average_used_bytes=round(self.memory_sum / self.memory_count)
+            if self.memory_count
+            else None,
+            memory_peak_used_bytes=self.memory_peak,
+            memory_total_bytes=self.memory_total,
+            disk_path=disk.path if disk else None,
+            disk_minimum_free_bytes=self.free[disk.path] if disk else None,
+            disk_total_bytes=disk.total_bytes if disk else None,
+            disk_estimated_seconds_remaining=disk.estimated_seconds_remaining
+            if disk
+            else None,
+            disk_alert_occurred=self.alert,
+            disk_pause_occurred=self.paused,
+            errors=self.errors,
+        )
 
 
 class PerformanceMonitor:
@@ -62,7 +129,7 @@ class PerformanceMonitor:
         self.stopped = threading.Event()
         self.thread: threading.Thread | None = None
         self.latest = models.SystemStatus(cpu_error='sampling', memory_error='sampling')
-        self.samples: list[MonitoringSample] = []
+        self.current: MonitoringMinute | None = None
         self.metric_errors: dict[str, str] = {}
         self.storage_error: str | None = None
         self.retention_day: date | None = None
@@ -107,25 +174,15 @@ class PerformanceMonitor:
         system = self.system.status()
         snapshot = self.snapshot_status()
         errors = metric_errors(system, snapshot)
-        sample = MonitoringSample(
-            time=now,
-            system=system,
-            disk=snapshot.disk,
-            errors=errors,
-        )
         with self.lock:
             self.latest = system
         self._log_metric_errors(errors)
-        minute = now.replace(second=0, microsecond=0)
-        current_minute = (
-            self.samples[0].time.replace(second=0, microsecond=0)
-            if self.samples
-            else None
-        )
-        if current_minute is not None and current_minute != minute:
-            self._write(monitoring_record(self.samples))
-            self.samples = []
-        self.samples.append(sample)
+        if self.current is None or self.current.minute != now.replace(
+            second=0, microsecond=0
+        ):
+            self._flush()
+            self.current = MonitoringMinute(now)
+        self.current.add(now, system, snapshot.disk, errors)
         if self.observe is not None:
             try:
                 self.observe()
@@ -170,17 +227,16 @@ class PerformanceMonitor:
             self._flush()
 
     def _flush(self) -> None:
-        if not self.samples:
-            return
-        self._write(monitoring_record(self.samples))
-        self.samples = []
+        if self.current is not None:
+            self._write(self.current.record())
+            self.current = None
 
     def _write(self, record: MonitoringRecord) -> None:
         try:
             self.directory.mkdir(parents=True, exist_ok=True)
             path = self.directory / f'{record.started_at.date().isoformat()}.jsonl'
             with path.open('a') as output:
-                output.write(record.model_dump_json() + '\n')
+                output.write(record.model_dump_json(exclude_defaults=True) + '\n')
             if self.retention_day != record.ended_at.date():
                 self._remove_old_files(record.ended_at)
                 self.retention_day = record.ended_at.date()
@@ -215,59 +271,6 @@ class PerformanceMonitor:
             else:
                 LOGGER.warning('%s monitoring unavailable: %s', name, current)
         self.metric_errors = errors
-
-
-def monitoring_record(samples: list[MonitoringSample]) -> MonitoringRecord:
-    cpu = [s.system.cpu_percent for s in samples if s.system.cpu_percent is not None]
-    memory = [
-        s.system.memory_used_bytes
-        for s in samples
-        if s.system.memory_used_bytes is not None
-    ]
-    latest_memory = next(
-        (
-            s.system
-            for s in reversed(samples)
-            if s.system.memory_total_bytes is not None
-        ),
-        None,
-    )
-    latest_disk = next((s.disk for s in reversed(samples) if s.disk is not None), None)
-    disk_free = (
-        [
-            s.disk.free_bytes
-            for s in samples
-            if s.disk is not None and s.disk.path == latest_disk.path
-        ]
-        if latest_disk is not None
-        else []
-    )
-    errors: dict[str, str] = {}
-    for sample in samples:
-        errors.update(sample.errors)
-    return MonitoringRecord(
-        started_at=samples[0].time,
-        ended_at=samples[-1].time,
-        sample_count=len(samples),
-        cpu_average_percent=sum(cpu) / len(cpu) if cpu else None,
-        cpu_peak_percent=max(cpu, default=None),
-        memory_average_used_bytes=round(sum(memory) / len(memory)) if memory else None,
-        memory_peak_used_bytes=max(memory, default=None),
-        memory_total_bytes=(
-            latest_memory.memory_total_bytes if latest_memory is not None else None
-        ),
-        disk_path=latest_disk.path if latest_disk is not None else None,
-        disk_minimum_free_bytes=min(disk_free, default=None),
-        disk_total_bytes=latest_disk.total_bytes if latest_disk is not None else None,
-        disk_estimated_seconds_remaining=(
-            latest_disk.estimated_seconds_remaining if latest_disk is not None else None
-        ),
-        disk_alert_occurred=any(s.disk and s.disk.alert_active for s in samples),
-        disk_pause_occurred=any(
-            s.disk and s.disk.paused_for_disk_space for s in samples
-        ),
-        errors=errors,
-    )
 
 
 def metric_errors(

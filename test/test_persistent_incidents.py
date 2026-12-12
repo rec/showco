@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -5,7 +6,7 @@ import pytest
 
 from showco.runtime import incidents, models, readiness, rehearsal
 from showco.runtime.app import ShowcoApp
-from showco.runtime.monitoring import PerformanceMonitor
+from showco.runtime.monitoring import MonitoringRecord, PerformanceMonitor
 from showco.runtime.recs_snapshot import SnapshotStatus
 
 
@@ -108,8 +109,11 @@ def test_service_observation_failure_does_not_end_sampling(tmp_path: Path) -> No
         rehearsal.RehearsalSystemMonitor(), lambda: SnapshotStatus(), directory=tmp_path
     )
     monitor.observe = mock.Mock(side_effect=[ConnectionError('offline'), None])
-    monitor.sample()
+    now = datetime.now(timezone.utc)
+    monitor.sample(now)
     assert 'offline' in monitor.observation_error
-    monitor.sample()
+    monitor.sample(now)
     assert monitor.observation_error is None
-    assert len(monitor.samples) == 2
+    monitor.close()
+    history = tmp_path / f'{now.date()}.jsonl'
+    assert MonitoringRecord.model_validate_json(history.read_bytes()).sample_count == 2

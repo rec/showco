@@ -50,7 +50,9 @@ class MonitoringTests(unittest.TestCase):
             monitor.sample(at(12, 0, 0))
             monitor.sample(at(12, 0, 1))
             monitor.sample(at(12, 1, 0))
-            record = json.loads((Path(directory) / '2026-09-07.jsonl').read_text())
+            path = Path(directory) / '2026-09-07.jsonl'
+            print('Monitoring minute bytes', path.stat().st_size)
+            record = json.loads(path.read_text())
 
         self.assertEqual(record['sample_count'], 2)
         self.assertEqual(record['cpu_average_percent'], 50)

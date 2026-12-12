@@ -197,6 +197,8 @@
         if (value != null) peak = Math.max(peak ?? 0, value);
       }
     }
+    if (entry.peak === peak) return;
+    entry.peak = peak;
     const db = peakDb(peak);
     entry.dot.dataset.signal = db >= peakScale.orange ? 'orange'
       : db >= peakScale.yellow ? 'yellow' : peak > 0 ? 'green' : 'off';

@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import tracemalloc
 import wave
+from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
+from threading import Event
+from time import process_time
 from unittest import mock
 
 import numpy as np
@@ -168,21 +172,33 @@ def test_audio_round_trip_decodes_one_second_without_loading_all_channels(
 
     playback = mock.Mock(return_value=mock.Mock(returncode=0, stderr=''))
     playback.return_value.communicate.return_value = ('', '')
+    cancelled = Event()
     with (
+        pytest.raises(InterruptedError, match='canceled by Main'),
         mock.patch.object(cable_test.subprocess, 'Popen', side_effect=start_recording),
-        cable_test.audio_round_trip('hw:2,0', 1, 48_000, tone) as recorded,
+        cable_test.audio_round_trip(
+            'hw:2,0', 1, 48_000, tone, cancelled=cancelled
+        ) as read_channel,
     ):
-        assert isinstance(recorded, np.memmap)
-        assert recorded.shape == (48_000, 18)
-        assert cable_test.analyze(9, tone, recorded[:, 8], 48_000).passed
+        recorded = read_channel(9)
+        assert not read_channel(8).any()
+        directory = Path(playback.call_args.args[0][-1]).parent
+        temporary_bytes = sum(p.stat().st_size for p in directory.iterdir())
+        print('Cable test temporary bytes', temporary_bytes)
+        assert temporary_bytes == 2 * 48000 * 18 * 3
+        assert recorded.shape == (48_000,)
+        assert cable_test.analyze(9, tone, recorded, 48_000).passed
         wav_path = tmp_path / 'cable-test-capture.wav'
         with wave.open(str(wav_path), 'wb') as output:
             output.setnchannels(1)
             output.setsampwidth(2)
             output.setframerate(48_000)
-            output.writeframes(np.rint(recorded[:, 8] * 32767).astype('<i2').tobytes())
+            output.writeframes(np.rint(recorded * 32767).astype('<i2').tobytes())
         assert wav_path.stat().st_size > 48_000 * 2
+        cancelled.set()
+        read_channel(9)
     assert playback.call_args.args[0][-1].endswith('output.raw')
+    assert not directory.exists()
 
 
 def test_analyze_accepts_a_delayed_phase_shifted_tone() -> None:
@@ -253,7 +269,20 @@ def test_audio_classification_wav_regression(
     with wave.open(str(path)) as source:
         recorded = np.frombuffer(source.readframes(source.getnframes()), dtype='<i2')
     recorded = recorded.reshape(-1, signals.shape[1]).astype(np.float32) / 32767
-    results = [cable_test.analyze(i + 1, tone, recorded[:, i], 48000) for i in range(5)]
+    tracemalloc.start()
+    try:
+        started = process_time()
+        results = [
+            cable_test.analyze(i + 1, tone, recorded[:, i], 48000) for i in range(5)
+        ]
+        print(
+            'Five cable analyses CPU ms',
+            round((process_time() - started) * 1000, 2),
+            'peak bytes',
+            tracemalloc.get_traced_memory()[1],
+        )
+    finally:
+        tracemalloc.stop()
     data_regression.check([{'passed': r.passed, 'message': r.line()} for r in results])
 
 
@@ -277,14 +306,14 @@ def test_cable_test_pauses_audio_and_restores_mixer_settings(master_on: int) -> 
         source_channel: int,
         sample_rate: int,
         tone: np.ndarray,
-    ) -> AbstractContextManager[np.ndarray]:
+    ) -> AbstractContextManager[Callable[[int], np.ndarray]]:
         calls.append((device, source_channel, sample_rate))
         assert all(
             osc.values[f'/ch/{source_channel:02}/mix/{s:02}/level']
             == cable_test.UNITY_FADER
             for s in [1, 2, 3]
         )
-        return nullcontext(np.broadcast_to(tone[:, np.newaxis], (tone.size, 18)).copy())
+        return nullcontext(lambda channel: tone)
 
     tester = cable_test.CableTester(
         recs,
@@ -313,16 +342,15 @@ def test_cable_test_pauses_audio_and_restores_mixer_settings(master_on: int) -> 
 def test_cable_test_reports_only_failed_channels() -> None:
     recs = mock.Mock()
     recs.pause_recording.return_value = False
-    tone = cable_test.sine_wave(48_000)
-    recorded = np.broadcast_to(tone[:, np.newaxis], (tone.size, 18)).copy()
-    recorded[:, 9] = 0
     failures: list[cable_test.CableChannelResult] = []
     tester = cable_test.CableTester(
         recs,
         mixer(),
         osc_factory=lambda host, port: FakeOsc(),
         query_devices=lambda: [audio_device()],
-        round_trip=lambda device, source, rate, tone: nullcontext(recorded),
+        round_trip=lambda device, source, rate, tone: nullcontext(
+            lambda channel: np.zeros_like(tone) if channel == 10 else tone
+        ),
     )
 
     report = tester.run([9, 10], [1, 2], failures.append)
@@ -341,9 +369,9 @@ def test_cable_test_uses_configured_duration() -> None:
 
     def round_trip(
         device: str, source_channel: int, sample_rate: int, tone: np.ndarray
-    ) -> AbstractContextManager[np.ndarray]:
+    ) -> AbstractContextManager[Callable[[int], np.ndarray]]:
         frames.append(tone.size)
-        return nullcontext(np.broadcast_to(tone[:, np.newaxis], (tone.size, 18)).copy())
+        return nullcontext(lambda channel: tone)
 
     tester = cable_test.CableTester(
         recs,
@@ -366,9 +394,7 @@ def test_cable_test_leaves_already_paused_recs_paused() -> None:
         mixer(),
         osc_factory=lambda host, port: osc,
         query_devices=lambda: [audio_device()],
-        round_trip=lambda device, source, rate, tone: nullcontext(
-            np.broadcast_to(tone[:, np.newaxis], (tone.size, 18)).copy()
-        ),
+        round_trip=lambda device, source, rate, tone: nullcontext(lambda channel: tone),
     )
 
     assert tester.run([9], [1]).passed
@@ -495,7 +521,8 @@ def test_find_audio_device_reports_missing_requested_channels() -> None:
 def test_s24le_round_trip() -> None:
     samples = np.array([[0, 8_388_607, -8_388_608] + [0] * 15], dtype=np.int32)
 
-    decoded = cable_test.decode_s24le(cable_test.encode_s24le(samples))
+    packed = np.frombuffer(cable_test.encode_s24le(samples), dtype=np.uint8)
+    decoded = cable_test.decode_s24le(packed.reshape(-1, 18, 3))
 
     assert decoded[0, :3] == pytest.approx([0.0, 1.0 - 1 / (1 << 23), -1.0])
 

@@ -113,7 +113,7 @@ class ServerTests(unittest.TestCase):
         handler = object.__new__(ShowcoHandler)
         handler.wfile = BytesIO()
 
-        handler._waveform_event('waveform', {'source': 'Mixer'})
+        handler._waveform_event('waveform', b'{"source":"Mixer"}')
 
         self.assertEqual(
             handler.wfile.getvalue(),
@@ -137,10 +137,9 @@ class ServerTests(unittest.TestCase):
         bridge.snapshot.return_value = ([], [], 0)
         bridge.stopped = Event()
         bridge.wait_for_change.return_value = 1
-        event = mock.Mock()
-        event.model_dump.return_value = {}
-        bridge.events_since.return_value = (False, [(1, 'waveform', event)])
+        bridge.events_since.return_value = (False, [(1, 'waveform', b'{}')])
         handler = object.__new__(ShowcoHandler)
+        handler.path = '/waveforms'
         handler.app = mock.Mock(waveforms=bridge)
         handler.server = mock.Mock(
             waveform_slots=BoundedSemaphore(MAX_WAVEFORM_CONNECTIONS),
@@ -156,9 +155,8 @@ class ServerTests(unittest.TestCase):
 
     def test_missed_waveform_events_resend_the_current_snapshot(self) -> None:
         layout = mock.Mock()
-        layout.model_dump.return_value = {'source': 'Mixer'}
-        batch = mock.Mock()
-        batch.model_dump.return_value = {'source': 'Mixer'}
+        layout.model_dump_json.return_value = '{"source":"Mixer"}'
+        batch = b'{"source":"Mixer"}'
         bridge = mock.Mock()
         bridge.stopped = Event()
         bridge.snapshot.side_effect = [([], [], 0), ([layout], [batch], 3)]
@@ -170,6 +168,7 @@ class ServerTests(unittest.TestCase):
         bridge.wait_for_change.side_effect = wait_for_change
         bridge.events_since.return_value = (True, [])
         handler = object.__new__(ShowcoHandler)
+        handler.path = '/waveforms'
         handler.app = mock.Mock(waveforms=bridge)
         handler.server = mock.Mock(
             waveform_slots=BoundedSemaphore(MAX_WAVEFORM_CONNECTIONS),
@@ -184,9 +183,9 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(
             handler._waveform_event.call_args_list,
             [
-                mock.call('waveform_resync', {}),
-                mock.call('waveform_layout', {'source': 'Mixer'}),
-                mock.call('waveform', {'source': 'Mixer', 'historical': True}),
+                mock.call('waveform_resync', b'{}'),
+                mock.call('waveform_layout', b'{"source":"Mixer"}'),
+                mock.call('waveform', b'{"source":"Mixer","historical":true}'),
             ],
         )
 
@@ -1164,12 +1163,9 @@ def test_waveform_cursor_includes_events_arriving_during_snapshot_read() -> None
         return 1
 
     bridge.wait_for_change.side_effect = wait
-    events = [mock.Mock(), mock.Mock()]
-    for n, event in enumerate(events, 1):
-        event.model_dump.return_value = {'sequence': n}
     bridge.events_since.return_value = (
         False,
-        [(1, 'waveform', events[0]), (2, 'waveform', events[1])],
+        [(1, 'waveform', b'{"sequence":1}'), (2, 'waveform', b'{"sequence":2}')],
     )
     handler = object.__new__(ShowcoHandler)
     handler.path = '/waveforms'

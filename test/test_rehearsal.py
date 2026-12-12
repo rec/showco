@@ -3,6 +3,8 @@ from __future__ import annotations
 import time
 import unittest
 
+from recs.base.waveform import WaveformBatchData
+
 from showco.runtime import rehearsal
 
 
@@ -83,8 +85,9 @@ class RehearsalTests(unittest.TestCase):
 
         counts = {'X18': 18, 'Flow 8': 8}
         self.assertEqual({v.source: len(v.tracks) for v in layouts}, counts)
-        self.assertEqual({b.source: len(b.tracks) for b in batches}, counts)
-        for batch in batches:
+        decoded = [WaveformBatchData.model_validate_json(b) for b in batches]
+        self.assertEqual({b.source: len(b.tracks) for b in decoded}, counts)
+        for batch in decoded:
             self.assertEqual(
                 [t.channels for t in batch.tracks],
                 [[i] for i in range(1, counts[batch.source] + 1)],
