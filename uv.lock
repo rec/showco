@@ -972,7 +972,7 @@ wheels = [
 [[package]]
 name = "reccy"
 version = "0.2.2"
-source = { git = "https://github.com/rec/reccy.git?branch=main#4e5bf7117c5014c84d0f594bec2e97dbd3cd534d" }
+source = { git = "https://github.com/rec/reccy.git?branch=main#7aef624ab633d3086e42a1a998a4808eea06a61d" }
 dependencies = [
     { name = "pint" },
     { name = "pydantic" },
@@ -982,8 +982,8 @@ dependencies = [
 
 [[package]]
 name = "recs"
-version = "0.13.1"
-source = { git = "https://github.com/rec/recs.git?branch=main#827a018d475cb6ffeae10644064d3fc0b09258a2" }
+version = "0.13.2"
+source = { git = "https://github.com/rec/recs.git?branch=main#f5185641eb0494122daf4be6ec9f3cc8be018120" }
 dependencies = [
     { name = "dvice" },
     { name = "humanfriendly" },
