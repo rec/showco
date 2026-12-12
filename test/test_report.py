@@ -12,6 +12,7 @@ from recs.cfg import settings
 from recs.cfg.cfg import Cfg
 from recs.recording import recording_paths, session_record
 from ufor import recording
+from ufor.journal import audio_stream_id
 from ufor.time import ClockObservation, Position, Rate, Timebase
 
 from showco.deployment import report, report_scan
@@ -135,7 +136,7 @@ def make_recording(tmp_path: Path, seconds: int = 1) -> Path:
     audio = session_record.AudioFileRecord(
         type='file_started',
         timestamp=START.isoformat(),
-        stream_id=session_record.audio_stream_id('X18', '17-18'),
+        stream_id=audio_stream_id('X18', '17-18'),
         path='take.wav',
         clock_id='clock',
         frame_count=0,
@@ -496,7 +497,7 @@ def test_same_named_parallel_tracks_do_not_inflate_captured_duration(
     duplicate = [
         e.model_copy(
             update={
-                'stream_id': session_record.audio_stream_id('X18', '17-18', 'second'),
+                'stream_id': audio_stream_id('X18', '17-18', 'second'),
                 'path': 'second.wav',
             }
         )

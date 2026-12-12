@@ -222,6 +222,7 @@ def _window(path: Path) -> SessionWindow:
 
 def recording_session(path: Path) -> Session:
     from recs.recording import session_record
+    from ufor.journal import audio_stream_parts
 
     entries, issues = session_record.read_entries(path / 'session-record.jsonl')
     header = next(
@@ -320,7 +321,7 @@ def recording_session(path: Path) -> Session:
                 midi_messages += entry.quantity_count or 0
             continue
         audio_files += 1
-        source, track = session_record.audio_stream_parts(entry.stream_id)
+        source, track = audio_stream_parts(entry.stream_id)
         labels[entry.stream_id] = (
             f'{entry.source or source}: {entry.track_name or track}'
         )
