@@ -54,8 +54,8 @@ Start in the showCo development checkout, with the other projects beside
 it. Use a clean `main` branch in each project. With `--suspects`, updates
 and releases fetch and fast-forward checkouts that are only behind
 `origin/main` before reading the release plan. If a checkout has local
-commits or tracked edits, finish or set aside that work first. Releases
-also require a clean list of untracked files.
+commits or tracked edits, finish or set aside that work first. Untracked
+files such as local media can stay in the checkout.
 
 | Command | What it does |
 |---|---|
@@ -82,6 +82,7 @@ clone. It updates exact package pins and checks changed projects with
 pytest, Ruff and ty, plus Cargo checks and tests for Rust workspaces.
 Only changed manifests and locks are committed and pushed. The offline
 preview cannot predict newly available external versions.
+The release script builds packages for PyPI from the release tag.
 
 `release.py` publishes a patch for dependency changes alone and a minor
 release for other pending commits. Decide major versions and release

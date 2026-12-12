@@ -196,6 +196,8 @@ def test_synchronize_before_planning(tmp_path: Path, local_commit: bool) -> None
     git(upstream, 'push', 'origin', 'main')
     if local_commit:
         git(directory, 'commit', '--allow-empty', '-m', 'Unpublished work')
+    local_media = directory / 'local-media'
+    local_media.write_text('personal media')
     head = git(directory, 'rev-parse', 'HEAD')
     pipeline = Pipeline(tmp_path)
 
@@ -211,6 +213,7 @@ def test_synchronize_before_planning(tmp_path: Path, local_commit: bool) -> None
         assert plan.head == git(upstream, 'rev-parse', 'HEAD')
         assert plan.version == '1.2.4'
         assert plan.release_commit
+    assert local_media.read_text() == 'personal media'
 
 
 @pytest.mark.parametrize('failure', ['tests', 'pypi', 'dirty', 'ahead', 'release'])
@@ -319,7 +322,7 @@ def test_real_offline_uv_lock_is_stable(tmp_path: Path) -> None:
     assert lock.read_bytes() == original
 
 
-def test_offline_preview_flags_untracked_files_and_blocks_consumers(
+def test_offline_preview_ignores_untracked_files(
     tmp_path: Path,
 ) -> None:
     provider = repository(tmp_path, 'reccy')
@@ -328,6 +331,5 @@ def test_offline_preview_flags_untracked_files_and_blocks_consumers(
     pipeline = Pipeline(tmp_path)
     plans = releases.plan_releases(['ufor'], tmp_path, pipeline.command)
     releases.preview(plans, pipeline.output, pipeline.command)
-    assert 'including untracked files' in pipeline.output.getvalue()
-    assert 'blocked by reccy' in pipeline.output.getvalue()
+    assert 'Publication blocked' not in pipeline.output.getvalue()
     assert not any('fetch' in c or 'push' in c for c in pipeline.commands)

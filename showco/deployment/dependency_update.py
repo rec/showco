@@ -77,15 +77,9 @@ def require_clean_main(
         != 'origin/main'
     ):
         raise ValueError('release.py requires origin/main as the upstream')
-    status = ['--no-optional-locks', 'status', '--porcelain']
-    if not release:
-        status.append('--untracked-files=no')
+    status = ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=no']
     if changes := git(program, status, run_command):
-        raise ValueError(
-            'requires a clean working tree'
-            + (' including untracked files' if release else '')
-            + f'\n{changes}'
-        )
+        raise ValueError(f'requires a clean tracked working tree\n{changes}')
     if not offline:
         git(program, ['fetch', 'origin', 'main'], run_command)
     ref = 'origin/main' if offline else 'FETCH_HEAD'
