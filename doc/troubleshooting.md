@@ -29,6 +29,15 @@ stall is separate. Samples can still arrive while recording has stopped
 advancing. The full status includes the per-input `capture_readiness`
 report when there are required inputs and recording is enabled.
 
+## Save incident evidence
+
+Beside `incidents.json`, showCo saves a snapshot and a matching
+`incidents.<run>.contribution.json` for baccy. These update together
+during one server run. A restart uses new filenames, leaving the earlier
+snapshot available. The retained history has up to 100 incidents and
+can include events from before the restart. Check the timestamps before
+attributing an event to a show.
+
 ## After a show
 
 From the provisioning computer, compare the latest show with the previous one.

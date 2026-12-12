@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
 
 from pydantic import BaseModel, Field
 from reccy.configuration import settings
 from reccy.runtime import logging
+from reccy.runtime.files import write_record
+from ufor.contribution import Contribution, ContributionFile
 
 from . import models
 
@@ -22,6 +25,7 @@ class IncidentHistory(BaseModel, frozen=True):
 class IncidentTimeline:
     def __init__(self, path: Path | None = None) -> None:
         self.path = path
+        self.run = uuid4().hex
         self.storage_error: str | None = None
         self.load_error: str | None = None
         self.previous: dict[str, str] | None = None
@@ -130,6 +134,17 @@ class IncidentTimeline:
     def write(self, history: IncidentHistory) -> None:
         if self.path is not None:
             settings.write_json_model(self.path, history, write_empty_dicts=True)
+            snapshot = self.path.with_name(f'{self.path.stem}.{self.run}.json')
+            write_record(snapshot, history)
+            write_record(
+                snapshot.with_suffix('.contribution.json'),
+                Contribution(
+                    version=1,
+                    host='showco',
+                    run=self.run,
+                    files=[ContributionFile(role='observation', path=snapshot.name)],
+                ),
+            )
 
     def save(self) -> None:
         self.write(self.history())

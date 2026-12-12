@@ -8,6 +8,7 @@ from unittest import mock
 
 import pytest
 from reccy.configuration import settings
+from ufor.contribution import Contribution
 
 from showco.runtime import gui_schema, incidents, models, rehearsal, views
 from showco.runtime.app import ShowcoApp
@@ -66,6 +67,30 @@ def test_music_faults_reach_live_status_and_record_recovery(
     recovered = app.status()
     assert not any(f.name == 'Music' for f in recovered.active_faults)
     assert any(i.message == 'Music: recovered' for i in recovered.incidents)
+
+
+def test_history_contribution_survives_later_runs(tmp_path: Path) -> None:
+    path = tmp_path / 'incidents.json'
+    first = incidents.IncidentTimeline(path)
+    first.record('Start')
+    first.record('Paused')
+    (sidecar,) = tmp_path.glob('*.contribution.json')
+    manifest = Contribution.model_validate_json(sidecar.read_bytes())
+    assert manifest.host == 'showco'
+    (observation,) = manifest.files
+    assert observation.role == 'observation'
+    saved = tmp_path / observation.path
+    snapshot = saved.read_bytes()
+    assert incidents.IncidentHistory.model_validate_json(snapshot) == first.history()
+
+    second = incidents.IncidentTimeline(path)
+    second.record('New run')
+    assert len(list(tmp_path.glob('*.contribution.json'))) == 2
+    assert saved.read_bytes() == snapshot
+    assert (
+        incidents.IncidentHistory.model_validate_json(path.read_bytes())
+        == second.history()
+    )
 
 
 def test_empty_observed_baseline_survives_restart(tmp_path: Path) -> None:
