@@ -199,7 +199,7 @@ Next manual steps:
 2. Configure and enable lyte if lighting control is required.
 3. Fill Wi-Fi password values and rerun provisioning if network configuration was skipped.
 4. Confirm the X18 USB device name.
-5. Run the installation checks in showco/doc/README.md, Before the performance.
+5. Follow the soundcheck checklist in showco/doc/soundcheck.md.
 TEXT
   sudo install -o "$SHOW_USER" -g "$SHOW_USER" -m 0644 \
     /tmp/PROVISIONING-NEXT-STEPS.txt \

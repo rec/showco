@@ -23,7 +23,7 @@ For setup and troubleshooting, open these paths directly on the same host.
 - `/channels`, `/track-names`, `/musicians` and `/attributes` for recorder settings
 - `/actions`, `/errors` and `/recovery` for music, service controls and diagnostics
 
-See the [show checklist](doc/README.md#before-the-performance) before going live.
+Follow the [soundcheck checklist](doc/soundcheck.md) before going live.
 
 ## Commands
 
@@ -80,7 +80,7 @@ provisioned arguments when returning to live operation.
 
 ## Documentation
 
-- [Operations and deployment](doc/README.md)
+- [Operator guides](doc/index.md)
 
 ## Development
 
