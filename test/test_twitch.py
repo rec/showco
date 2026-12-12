@@ -157,6 +157,14 @@ def test_twitch_recovery_checks_live_capture_without_soundcheck(
         source=current_source,
     )
 
+    connection.inspect.assert_called_once_with()
+    inspection.muted = True
+    assert gate.check(show) == [
+        'The selected recs stereo pair is unavailable for forwarding'
+    ]
+    assert connection.inspect.call_count == 2
+    assert connection.subscribe.call_count == 1
+    inspection.muted = False
     source['recording_enabled'] = False
     assert gate.check(show) == ['recs is unable to write every required audio source']
     assert connection.subscribe.call_count == 1

@@ -166,7 +166,7 @@ def test_uncertain_cue_is_persisted_before_send_and_never_replayed(
 def test_cue_storage_failure_prevents_send(tmp_path: Path) -> None:
     controller = setlist.SetListController(tmp_path / 'setlist.json')
     marker = mock.Mock()
-    with mock.patch.object(Path, 'write_text', side_effect=OSError('full disk')):
+    with mock.patch.object(Path, 'write_bytes', side_effect=OSError('full disk')):
         with pytest.raises(OSError):
             controller.act('setlist-interval', 0, marker)
     marker.assert_not_called()
@@ -415,10 +415,10 @@ def test_marker_sent_before_final_write_failure_remains_uncertain(
     tmp_path: Path,
 ) -> None:
     controller = setlist.SetListController(tmp_path / 'setlist.json')
-    write = Path.write_text
+    write = Path.write_bytes
     calls = 0
 
-    def fail_second_write(path: Path, content: str) -> int:
+    def fail_second_write(path: Path, content: bytes) -> int:
         nonlocal calls
         calls += 1
         if calls == 2:
@@ -426,7 +426,7 @@ def test_marker_sent_before_final_write_failure_remains_uncertain(
         return write(path, content)
 
     marker = mock.Mock(return_value=models.ActionResult(ok=True, message='ok'))
-    with mock.patch.object(Path, 'write_text', fail_second_write):
+    with mock.patch.object(Path, 'write_bytes', fail_second_write):
         with pytest.raises(OSError, match='Marker may have been delivered'):
             controller.act('setlist-interval', 0, marker)
     marker.assert_called_once_with('interval')
@@ -460,7 +460,7 @@ def test_failed_invalidation_stays_invalid_in_memory_and_retries_save(
     check.observe(status(), 'config')
     check.begin(['X18: 1'])
     check.check('inputs', status())
-    with mock.patch.object(Path, 'write_text', side_effect=OSError('full disk')):
+    with mock.patch.object(Path, 'write_bytes', side_effect=OSError('full disk')):
         with pytest.raises(OSError):
             check.invalidate('changed')
     assert check.state.results['inputs'].state == 'invalid'

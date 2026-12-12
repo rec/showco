@@ -108,7 +108,7 @@ def test_restart_during_transition_reports_uncertain_phase(tmp_path: Path) -> No
 
 def test_phase_storage_failure_prevents_transition_side_effects(tmp_path: Path) -> None:
     value, recs, player, routing = controller(path=tmp_path / 'closing.json')
-    with mock.patch.object(Path, 'write_text', side_effect=OSError('disk full')):
+    with mock.patch.object(Path, 'write_bytes', side_effect=OSError('disk full')):
         with pytest.raises(OSError, match='disk full'):
             value.record()
     recs.action.assert_not_called()
@@ -1524,16 +1524,16 @@ def test_closing_fault_is_reported_when_failure_record_cannot_be_saved(
     assert value.teardown().ok
     assert value.closing.status().record is not None
     operation = value.closing.status().record.operation_id
-    original_write = Path.write_text
+    original_write = Path.write_bytes
 
-    def write(path: Path, data: str) -> int:
+    def write(path: Path, data: bytes) -> int:
         record = closing.ClosingRecord.model_validate_json(data)
         if record.phase == 'failed':
             raise OSError('disk full')
         return original_write(path, data)
 
     routing.isolate_instruments.side_effect = ValueError('routing failed')
-    with mock.patch.object(Path, 'write_text', autospec=True, side_effect=write):
+    with mock.patch.object(Path, 'write_bytes', autospec=True, side_effect=write):
         stream.status.return_value = models.StreamoStatus(
             service=models.ServiceStatus(name='streamo', state='connected'),
             closing=models.ClosingStatus(
@@ -1672,7 +1672,7 @@ def test_restarted_finalization_fault_survives_unwritable_storage(
         room_scene=x18_music.RoomScene(master_fader=0.7, input_lr=[1] * 18),
     )
     settings.write_json_model(path, record)
-    with mock.patch.object(Path, 'write_text', side_effect=OSError('disk full')):
+    with mock.patch.object(Path, 'write_bytes', side_effect=OSError('disk full')):
         value, recs, player, routing = controller(path=path)
     status = value.status()
     assert status.mode == 'fault'
@@ -1802,9 +1802,9 @@ def test_recording_controls_wait_for_final_phase_save_and_failure_cleanup(
             operation_id='pending-phase-save', state='completed'
         ),
     )
-    original_write = Path.write_text
+    original_write = Path.write_bytes
 
-    def write(p: Path, text: str) -> int:
+    def write(p: Path, text: bytes) -> int:
         if p.name.startswith('.music-'):
             entered.set()
             assert release.wait(timeout=5)
@@ -1816,7 +1816,7 @@ def test_recording_controls_wait_for_final_phase_save_and_failure_cleanup(
         cleaning.set()
         assert finish_cleanup.wait(timeout=5)
 
-    with mock.patch.object(Path, 'write_text', autospec=True, side_effect=write):
+    with mock.patch.object(Path, 'write_bytes', autospec=True, side_effect=write):
         value, recs, player, routing = controller(path=path, streamo=stream)
         player.stop.side_effect = cleanup
         try:
@@ -1918,9 +1918,9 @@ def test_closing_failure_remains_visible_after_interrupted_resume(
         service=models.ServiceStatus(name='streamo', state='connected'),
         closing=models.ClosingStatus(operation_id='resumed-closing', state='completed'),
     )
-    original_write = Path.write_text
+    original_write = Path.write_bytes
 
-    def write(p: Path, text: str) -> int:
+    def write(p: Path, text: bytes) -> int:
         if (
             not fault_saved
             and closing.ClosingRecord.model_validate_json(text).phase == 'failed'
@@ -1930,7 +1930,7 @@ def test_closing_failure_remains_visible_after_interrupted_resume(
 
     _, recs, player, routing = controller()
     routing.isolate_instruments.side_effect = ValueError('closing routing failed')
-    with mock.patch.object(Path, 'write_text', autospec=True, side_effect=write):
+    with mock.patch.object(Path, 'write_bytes', autospec=True, side_effect=write):
         value = music.MusicController(
             recs,
             player,

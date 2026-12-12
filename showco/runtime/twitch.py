@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from pydantic import BaseModel, Field
+from reccy.checks import Report
 from reccy.configuration import settings
 from reccy.protocol import rpc
 from reccy.services.models import DaemonMetadata, Platform
@@ -15,7 +16,7 @@ from recs.daemon.gui_protocol import AudioStatusResult
 from streamo.config import STREAMO_SERVICE
 from streamo.daemon import load_config
 from streamo.managed import LaunchPermit, launch_permit_path
-from streamo.preflight import check_encoders, check_media
+from streamo.preflight import check_encoders, check_media, forwarding_results
 from streamo.recs_input import RecsConnection
 
 from . import models
@@ -210,12 +211,11 @@ class TwitchReadiness:
                 return ['The recs daemon changed during the recovery check']
             if not connection.private_endpoint():
                 return ['The recs control endpoint is writable by other users']
-            if (
-                inspection.state != 'idle'
-                or not inspection.enabled
-                or inspection.paused
-                or inspection.muted
-            ):
+            forwarding = Report(
+                results=forwarding_results(inspection),
+                required=['enabled', 'idle', 'unmuted', 'unpaused'],
+            )
+            if not forwarding.ok:
                 return ['The selected recs stereo pair is unavailable for forwarding']
             assert connection.client is not None
             audio = AudioStatusResult.model_validate(

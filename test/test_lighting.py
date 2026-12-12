@@ -116,21 +116,21 @@ def test_storage_failure_prevents_selection_and_post_send_failure_keeps_pending(
 ) -> None:
     app = application(tmp_path)
     prepare(app)
-    with mock.patch.object(Path, 'write_text', side_effect=OSError('disk full')):
+    with mock.patch.object(Path, 'write_bytes', side_effect=OSError('disk full')):
         with mock.patch.object(app.lyte, 'select_animation') as select:
             assert not act(app, 'go').ok
             select.assert_not_called()
-    original = Path.write_text
+    original = Path.write_bytes
     calls = 0
 
-    def write(path: Path, data: str) -> int:
+    def write(path: Path, data: bytes) -> int:
         nonlocal calls
         calls += 1
         if calls == 2:
             raise OSError('disk full after send')
         return original(path, data)
 
-    with mock.patch.object(Path, 'write_text', write):
+    with mock.patch.object(Path, 'write_bytes', write):
         result = act(app, 'go')
     assert not result.ok
     assert 'Lighting selection may have been delivered' in result.message

@@ -83,7 +83,7 @@ def test_lock_allows_normal_performance_controls(tmp_path: Path, action: str) ->
 
 def test_failed_lock_write_does_not_report_success(tmp_path: Path) -> None:
     application = app(tmp_path)
-    with mock.patch.object(Path, 'write_text', side_effect=OSError('full disk')):
+    with mock.patch.object(Path, 'write_bytes', side_effect=OSError('full disk')):
         result = application.run_action({'action': 'performance-lock'})
     assert not result.ok
     assert not application.performance_lock.locked

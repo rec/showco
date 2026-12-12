@@ -65,7 +65,7 @@ def test_history_is_bounded_on_disk(tmp_path: Path) -> None:
 
 def test_storage_failure_is_visible_and_retried(tmp_path: Path) -> None:
     timeline = incidents.IncidentTimeline(tmp_path / 'incidents.json')
-    with mock.patch.object(Path, 'write_text', side_effect=OSError('full disk')):
+    with mock.patch.object(Path, 'write_bytes', side_effect=OSError('full disk')):
         timeline.observe(status(False))
     assert 'full disk' in timeline.storage_error
     assert timeline.faults
