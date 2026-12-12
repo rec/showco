@@ -7,7 +7,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-05T17:36:09.709978Z"
+exclude-newer = "2026-12-05T21:44:18.869048Z"
 exclude-newer-span = "P1W"
 
 [[package]]
@@ -340,8 +340,8 @@ wheels = [
 
 [[package]]
 name = "dvice"
-version = "0.2.0"
-source = { git = "https://github.com/rec/dvice.git?branch=main#d9fabcb9f1bbb8577f4507d5ae322618c73322c0" }
+version = "0.2.1"
+source = { git = "https://github.com/rec/dvice.git?branch=main#99ab772cf00b6eb528dca4b63fce6dedcbc54aab" }
 dependencies = [
     { name = "pydantic" },
     { name = "sounddevice" },
@@ -983,7 +983,7 @@ dependencies = [
 [[package]]
 name = "recs"
 version = "0.13.2"
-source = { git = "https://github.com/rec/recs.git?branch=main#f5185641eb0494122daf4be6ec9f3cc8be018120" }
+source = { git = "https://github.com/rec/recs.git?branch=main#ccd1ba12eb731346c85aab1782d57bb45154adfd" }
 dependencies = [
     { name = "dvice" },
     { name = "humanfriendly" },
@@ -1172,7 +1172,7 @@ wheels = [
 [[package]]
 name = "streamo"
 version = "0.2.1"
-source = { git = "https://github.com/rec/streamo.git?branch=main#797cb5a2633f67ff524dfd1f55e0e3df82c4f32f" }
+source = { git = "https://github.com/rec/streamo.git?branch=main#6ce652aa8c1036efd169287b0d1138ebb55cdbbc" }
 dependencies = [
     { name = "google-auth" },
     { name = "google-auth-oauthlib" },
