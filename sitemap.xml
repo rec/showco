@@ -4,10 +4,7 @@
         <loc>https://rec.github.io/showco/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/showco/</loc>
-      </url>
-      <url>
-        <loc>https://rec.github.io/showco/handover/</loc>
+        <loc>https://rec.github.io/showco/media/</loc>
       </url>
       <url>
         <loc>https://rec.github.io/showco/reference/showco/</loc>
@@ -52,6 +49,9 @@
         <loc>https://rec.github.io/showco/reference/showco/deployment/python/</loc>
       </url>
       <url>
+        <loc>https://rec.github.io/showco/reference/showco/deployment/releases/</loc>
+      </url>
+      <url>
         <loc>https://rec.github.io/showco/reference/showco/deployment/report/</loc>
       </url>
       <url>
@@ -77,6 +77,9 @@
       </url>
       <url>
         <loc>https://rec.github.io/showco/reference/showco/provision/media_package/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/showco/reference/showco/provision/movie/</loc>
       </url>
       <url>
         <loc>https://rec.github.io/showco/reference/showco/provision/network/</loc>
@@ -136,6 +139,9 @@
         <loc>https://rec.github.io/showco/reference/showco/runtime/network/</loc>
       </url>
       <url>
+        <loc>https://rec.github.io/showco/reference/showco/runtime/people/</loc>
+      </url>
+      <url>
         <loc>https://rec.github.io/showco/reference/showco/runtime/performance/</loc>
       </url>
       <url>
@@ -178,10 +184,16 @@
         <loc>https://rec.github.io/showco/reference/showco/runtime/setlist/</loc>
       </url>
       <url>
+        <loc>https://rec.github.io/showco/reference/showco/runtime/show/</loc>
+      </url>
+      <url>
         <loc>https://rec.github.io/showco/reference/showco/runtime/soundcheck/</loc>
       </url>
       <url>
         <loc>https://rec.github.io/showco/reference/showco/runtime/system/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/showco/reference/showco/runtime/twitch/</loc>
       </url>
       <url>
         <loc>https://rec.github.io/showco/reference/showco/runtime/views/</loc>
@@ -215,5 +227,17 @@
       </url>
       <url>
         <loc>https://rec.github.io/showco/reference/showco/x18/music/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/showco/setup/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/showco/show/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/showco/soundcheck/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/showco/troubleshooting/</loc>
       </url>
 </urlset>
