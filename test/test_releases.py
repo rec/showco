@@ -67,6 +67,9 @@ def test_suspects_preview_orders_all_projects_and_explains_blockers(
 ) -> None:
     for name in releases.SUSPECTS:
         project(tmp_path, name, {})
+    (tmp_path / 'safaz' / 'pyproject.toml').write_text(
+        '[project]\nname = "safaz"\nversion = "0.3.0rc1"\n'
+    )
     (tmp_path / 'baccy' / 'pyproject.toml').write_text(
         '[project]\nname = "baccy"\nversion = "1.2.3"\n'
         '[tool.uv.sources]\nreccy = { path = "../reccy" }\n'
@@ -89,6 +92,7 @@ def test_suspects_preview_orders_all_projects_and_explains_blockers(
         assert names.index('ufor') < names.index('baccy')
         assert 'reccy uses local path ../reccy' in output
         assert 'ufor does not follow main (abc)' in output
+        assert 'safaz: 0.3.0rc1 -> review required' in output
         prepare.assert_not_called()
         plans = releases.plan_releases(releases.SUSPECTS, tmp_path, mock.Mock())
         with pytest.raises(ValueError, match='baccy: reccy uses local path'):
@@ -100,6 +104,26 @@ def test_suspects_preview_orders_all_projects_and_explains_blockers(
 def test_suspects_never_selects_a_deployment(args: list[str]) -> None:
     with pytest.raises(SystemExit, match='use --suspects'):
         deploy.main(['--suspects', *args])
+
+
+@pytest.mark.parametrize('revision', ['main', '1234567'])
+def test_release_orders_git_overrides_without_changing_pins(
+    tmp_path: Path, revision: str
+) -> None:
+    project(tmp_path, 'ufor', {})
+    project(tmp_path, 'enge', {})
+    manifest = tmp_path / 'enge' / 'pyproject.toml'
+    original = (
+        '[project]\nname = "enge"\nversion = "1.2.3"\n'
+        '[tool.uv]\noverride-dependencies = ['
+        f'"ufor @ git+ssh://git@github.com/rec/ufor.git@{revision}"]\n'
+    )
+    manifest.write_text(original)
+    with mock.patch.object(releases, 'git_output', return_value='head\0New code'):
+        plans = releases.plan_releases(['enge'], tmp_path, mock.Mock())
+    assert [p.program.name for p in plans] == ['ufor', 'enge']
+    assert bool(plans[1].review) == (revision != 'main')
+    assert manifest.read_text() == original
 
 
 def test_release_only_publishes_and_stops_before_deployment() -> None:

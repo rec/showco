@@ -34,7 +34,11 @@ def plan_releases(
         if not revision or not separator:
             raise ValueError(f'{program.name}: could not read the latest commit')
         next_version = None
-        if (
+        if 'rc' in version:
+            review.setdefault(program.name, []).append(
+                f'release candidate {version} needs an explicit version decision'
+            )
+        elif (
             subject != f'Release v{version}'
             or program.name in review
             or has_new_dependency_release(program, plans)
@@ -53,7 +57,9 @@ def plan_releases(
 
 def preview(plans: list[ReleasePlan], output: TextIO) -> None:
     for item in plans:
-        proposed = item.next_version or 'unchanged'
+        proposed = item.next_version or (
+            'review required' if item.review else 'unchanged'
+        )
         print(f'{item.program.name}: {item.version} -> {proposed}', file=output)
         for issue in item.review:
             print(f'  Publication blocked: {issue}', file=output)
@@ -124,7 +130,9 @@ def project_version(directory: Path) -> str:
     if 'version' in project.get('dynamic', []):
         cargo = read_toml(directory / 'Cargo.toml').get('package')
         version = cargo.get('version') if isinstance(cargo, dict) else None
-    if not isinstance(version, str) or not re.fullmatch(r'\d+\.\d+\.\d+', version):
+    if not isinstance(version, str) or not re.fullmatch(
+        r'\d+\.\d+\.\d+(?:rc\d+)?', version
+    ):
         raise ValueError(f'{directory}: expected a major.minor.patch project version')
     return version
 
@@ -134,7 +142,8 @@ def has_new_dependency_release(
 ) -> bool:
     sources = local_update.github_sources(program)
     if any(
-        n is not None and plans[n].next_version is not None for n in sources.values()
+        n is not None and (plans[n].next_version is not None or plans[n].review)
+        for n in sources.values()
     ):
         return True
     if not any(n is not None for n in sources.values()):

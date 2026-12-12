@@ -53,8 +53,11 @@ to preview all 18 sibling projects in dependency order. Without `--suspects`,
 the planner starts from the deployment projects. It includes a consumer
 when its dependency has a release pending or its lockfile is behind.
 
-Review any publication blockers first. Local sibling paths and Git pins
-appear in the preview with a provisional version. Resolve them explicitly
+Review any publication blockers first. The planner checks Git overrides in
+`tool.uv.override-dependencies` as well as `tool.uv.sources`.
+Local sibling paths and Git pins
+appear in the preview with a provisional version. Release candidates such
+as safaz 0.3.0rc1 require a separate version decision. Resolve blockers
 before publishing. The planner leaves their source choices unchanged.
 `--release-only --suspects` publishes minor releases without deploying and
 requires internal Git sources to follow main. Keep `--suspects` separate

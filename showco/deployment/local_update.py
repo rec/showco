@@ -456,11 +456,24 @@ def github_sources(
     data = cast(dict[str, object], settings.read(path))
     tool = data.get('tool')
     uv = tool.get('uv') if isinstance(tool, dict) else None
-    sources = uv.get('sources') if isinstance(uv, dict) else None
-    if sources is None:
+    if not isinstance(uv, dict):
         return {}
+    sources = uv.get('sources', {})
     if not isinstance(sources, dict):
         raise ValueError(f'{path} has invalid tool.uv.sources')
+    sources = sources.copy()
+    for requirement in uv.get('override-dependencies', []):
+        name, _, url = requirement.partition('@')
+        name = name.strip()
+        if not url.strip().startswith('git+'):
+            continue
+        git, _, revision = url.strip().removeprefix('git+').rpartition('@')
+        if not git or '/' in revision:
+            raise ValueError(f'{path}: {name} needs an explicit Git revision')
+        override = {'git': git, 'branch' if revision == 'main' else 'rev': revision}
+        if name in sources and sources[name] != override:
+            raise ValueError(f'{path}: conflicting Git sources for {name}')
+        sources[name] = override
     result = {}
     for package, source in sources.items():
         if not isinstance(package, str) or not isinstance(source, dict):
