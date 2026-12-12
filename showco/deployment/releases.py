@@ -1,15 +1,20 @@
-"""Plan releases for the same dependency graph used for deployment."""
+"""Plan and run dependency updates and releases in provider order."""
 
+import json
 import re
 from pathlib import Path
 from shutil import which
 from subprocess import run
 from typing import TextIO
+from urllib.error import URLError
+from urllib.request import urlopen
 
+from packaging.version import Version
 from pydantic import BaseModel, Field
 
 from ..provision.config import read_toml
-from . import local_update, update
+from . import dependency_pins, dependency_update, local_update, update
+from .dependency_update import git
 
 
 class ReleasePlan(BaseModel, frozen=True):
@@ -17,109 +22,224 @@ class ReleasePlan(BaseModel, frozen=True):
     head: str
     version: str
     next_version: str | None = None
+    release_commit: bool = False
     review: list[str] = Field(default_factory=list)
+    dependencies: list[str] = Field(default_factory=list)
+    changes: list[str] = Field(default_factory=list)
 
 
 def plan_releases(
     selected: list[str],
     root: Path,
     run_command: update.RunCommand,
+    *,
+    update_only: bool = False,
 ) -> list[ReleasePlan]:
     plans: dict[str, ReleasePlan] = {}
-    review: dict[str, list[str]] = {}
-    for program in local_update.dependency_programs(selected, root, review=review):
-        version = project_version(program.directory)
-        head = git_output(program, ['log', '-1', '--format=%H%x00%s'], run_command)
-        revision, separator, subject = head.partition('\0')
-        if not revision or not separator:
+    providers = {}
+    source_notes: dict[str, list[str]] = {}
+
+    def extra(directory: Path) -> list[str]:
+        names = dependency_pins.providers(directory, SUSPECTS)
+        providers[directory] = names
+        return names
+
+    for program in local_update.dependency_programs(
+        selected, root, review=source_notes, extra_dependencies=extra
+    ):
+        directory = program.directory
+        version = project_version(directory)
+        sources = local_update.github_sources(program, review={})
+        deps = sorted(set(providers[directory]) | {s for s in sources.values() if s})
+        log = git(program, ['log', '-1', '--format=%H%x00%s'], run_command)
+        head, separator, subject = log.partition('\0')
+        if not separator:
             raise ValueError(f'{program.name}: could not read the latest commit')
-        next_version = None
+        release_commit = subject == f'Release v{version}'
+        review = []
         if 'rc' in version:
-            review.setdefault(program.name, []).append(
+            review.append(
                 f'release candidate {version} needs an explicit version decision'
             )
-        elif (
-            subject != f'Release v{version}'
-            or program.name in review
-            or has_new_dependency_release(program, plans)
-        ):
-            major, minor, _ = map(int, version.split('.'))
-            next_version = f'{major}.{minor + 1}.0'
+        targets = {n: plans[n].next_version or plans[n].version for n in deps}
+        changes = source_notes.get(program.name, []) if not update_only else []
+        if not update_only:
+            for n in deps:
+                if plans[n].review:
+                    review.append(f'blocked by {n}')
+            if not review:
+                try:
+                    for path in dependency_pins.manifests(directory):
+                        if (
+                            dependency_pins.update_manifest(path, targets)
+                            != path.read_text()
+                        ):
+                            changes.append(str(path.relative_to(directory)))
+                except ValueError as error:
+                    review.append(str(error))
+        proposed = None
+        if not update_only and not review:
+            if subject == dependency_update.COMMIT:
+                subject = git(
+                    program,
+                    [
+                        'log',
+                        '-1',
+                        '--format=%s',
+                        '--invert-grep',
+                        f'--grep=^{dependency_update.COMMIT}$',
+                    ],
+                    run_command,
+                )
+                changes.append('pending dependency commit')
+            if subject != f'Release v{version}':
+                proposed = bump(version, 'minor')
+            elif changes:
+                proposed = bump(version, 'patch')
         plans[program.name] = ReleasePlan(
             program=program,
-            head=revision,
+            head=head,
             version=version,
-            next_version=next_version,
-            review=review.get(program.name, []),
+            next_version=proposed,
+            release_commit=release_commit,
+            review=review,
+            dependencies=deps,
+            changes=changes,
         )
     return list(plans.values())
 
 
-def preview(plans: list[ReleasePlan], output: TextIO) -> None:
+def preview(
+    plans: list[ReleasePlan], output: TextIO, run_command: update.RunCommand
+) -> None:
+    targets = {p.program.name: p.next_version or p.version for p in plans}
+    blocked = set()
     for item in plans:
+        issues = list(item.review)
+        if providers := blocked.intersection(item.dependencies):
+            issues.extend(f'blocked by {n}' for n in sorted(providers))
+        try:
+            dependency_update.require_clean_main(
+                item.program, item.head, run_command, release=True, offline=True
+            )
+        except ValueError as error:
+            issues.append(str(error))
+        if issues:
+            blocked.add(item.program.name)
         proposed = item.next_version or (
             'review required' if item.review else 'unchanged'
         )
         print(f'{item.program.name}: {item.version} -> {proposed}', file=output)
-        for issue in item.review:
+        if item.dependencies:
+            pins = ', '.join(f'{n} v{targets[n]}' for n in item.dependencies)
+            print(f'  Dependencies: {pins}', file=output)
+        if item.changes:
+            print(f'  Update: {", ".join(item.changes)}', file=output)
+        for issue in dict.fromkeys(issues):
             print(f'  Publication blocked: {issue}', file=output)
+    print(
+        '  External upgrades are resolved at execution and may add patch releases.',
+        file=output,
+    )
 
 
-def publish(
-    plans: list[ReleasePlan], root: Path, run_command: update.RunCommand, output: TextIO
+def execute(
+    plans: list[ReleasePlan],
+    run_command: update.RunCommand,
+    output: TextIO,
+    *,
+    update_only: bool = False,
 ) -> bool:
-    for item in plans:
-        if item.review:
-            raise ValueError(f'{item.program.name}: {item.review[0]}')
-    candidates = [p for p in plans if p.next_version is not None]
-    if not candidates:
-        print('No projects need a release.', file=output)
-        return True
-    if (script := which('release.py')) is None:
+    script = None if update_only else which('release.py')
+    if not update_only and not script:
         raise ValueError('release.py must be available on PATH')
-    for item in candidates:
-        if git_output(item.program, ['status', '--porcelain'], run_command):
-            raise ValueError(
-                f'{item.program.name}: release.py requires a clean working tree '
-                'including untracked files'
-            )
-    for item in candidates:
+    failed = set()
+    available: dict[str, str] = {}
+    needed = {n for p in plans for n in p.dependencies}
+    for item in plans:
         program = item.program
-        dependencies = local_update.github_source_packages(program)
-        if dependencies:
-            refresh = local_update.dependency_refresh_needed(
-                program, dependencies, root, run_command
+        name = program.name
+        try:
+            if blocked := failed.intersection(item.dependencies):
+                raise ValueError('blocked by ' + ', '.join(sorted(blocked)))
+            if item.review:
+                raise ValueError(', '.join(item.review))
+            dependency_update.require_clean_main(
+                program, item.head, run_command, release=not update_only
             )
-            if isinstance(refresh, update.StepResult):
-                update.report_failure(refresh, output)
-                return False
-            if refresh:
-                result = local_update.refresh_program_dependencies(
-                    program, dependencies, run_command, output
+            if item.release_commit:
+                confirm_release(program, item.version, run_command)
+                available[name] = item.version
+            versions = {n: available[n] for n in item.dependencies}
+            updated = dependency_update.refresh(
+                program, item.head, versions, run_command, output
+            )
+            version = item.version
+            proposed = item.next_version or (
+                bump(version, 'patch') if updated else None
+            )
+            if script and proposed:
+                part = 'patch' if proposed == bump(version, 'patch') else 'minor'
+                print(
+                    f'Releasing {name} {version} -> {proposed}', file=output, flush=True
                 )
-                if isinstance(result, update.StepResult):
-                    update.report_failure(result, output)
-                    return False
-                if result == local_update.DependencyRefresh.FAILED:
-                    return False
-        require_current_dependency_pins(program, root, run_command)
-        print(
-            f'Releasing {program.name} {item.version} -> {item.next_version}',
-            file=output,
-            flush=True,
-        )
-        result = run([script, 'minor', '--publish'], cwd=program.directory, check=False)
-        if result.returncode:
-            print(
-                f'ERROR: {program.name} release failed (exit {result.returncode})',
-                file=output,
-            )
-            return False
-        if project_version(program.directory) != item.next_version:
-            raise ValueError(
-                f'{program.name}: release.py did not set version {item.next_version}'
-            )
-    return True
+                result = run(
+                    [script, part, '--publish'], cwd=program.directory, check=False
+                )
+                if result.returncode:
+                    raise ValueError(f'release failed (exit {result.returncode})')
+                version = project_version(program.directory)
+                if version != proposed:
+                    raise ValueError(f'release.py did not set version {proposed}')
+                confirm_release(program, version, run_command)
+                available[name] = version
+            elif update_only and name in needed and name not in available:
+                latest = latest_release(program, run_command)
+                verify_published(name, latest)
+                available[name] = latest
+            if not updated and not (script and proposed):
+                print(f'{name}: unchanged', file=output)
+        except (OSError, ValueError) as error:
+            print(f'{name}: {error}', file=output)
+            failed.add(name)
+    return not failed
+
+
+def confirm_release(
+    program: update.Program, version: str, run_command: update.RunCommand
+) -> None:
+    latest = latest_release(program, run_command)
+    if latest != version:
+        raise ValueError(f'expected tag v{version}, found v{latest}')
+    verify_published(program.name, version)
+
+
+def latest_release(program: update.Program, run_command: update.RunCommand) -> str:
+    lines = git(program, ['ls-remote', '--tags', '--refs', 'origin'], run_command)
+    versions = re.findall(r'refs/tags/v(\d+\.\d+\.\d+)$', lines, re.MULTILINE)
+    if not versions:
+        raise ValueError('no stable release tag')
+    return max(versions, key=Version)
+
+
+def verify_published(name: str, version: str) -> None:
+    url = f'https://pypi.org/pypi/{name}/{version}/json'
+    try:
+        with urlopen(url, timeout=20) as response:
+            data = json.load(response)
+    except URLError as error:
+        raise ValueError(f'cannot confirm {name} {version} on PyPI: {error}') from error
+    if data.get('info', {}).get('version') != version or not any(
+        not f.get('yanked') for f in data.get('urls', [])
+    ):
+        raise ValueError(f'incomplete release of {name} {version} on PyPI')
+
+
+def bump(version: str, part: str) -> str:
+    major, minor, patch = map(int, version.split('.'))
+    return (
+        f'{major}.{minor}.{patch + 1}' if part == 'patch' else f'{major}.{minor + 1}.0'
+    )
 
 
 def project_version(directory: Path) -> str:
@@ -135,57 +255,6 @@ def project_version(directory: Path) -> str:
     ):
         raise ValueError(f'{directory}: expected a major.minor.patch project version')
     return version
-
-
-def has_new_dependency_release(
-    program: update.Program, plans: dict[str, ReleasePlan]
-) -> bool:
-    sources = local_update.github_sources(program)
-    if any(
-        n is not None and (plans[n].next_version is not None or plans[n].review)
-        for n in sources.values()
-    ):
-        return True
-    if not any(n is not None for n in sources.values()):
-        return False
-    locked = local_update.locked_dependency_sources(program, list(sources))
-    return any(
-        n is not None
-        and local_update.locked_git_revision(locked.get(p, '')) != plans[n].head
-        for p, n in sources.items()
-    )
-
-
-def require_current_dependency_pins(
-    program: update.Program, root: Path, run_command: update.RunCommand
-) -> None:
-    sources = local_update.github_sources(program)
-    if not any(n is not None for n in sources.values()):
-        return
-    locked = local_update.locked_dependency_sources(program, list(sources))
-    for package, project in sources.items():
-        if project is None:
-            continue
-        dependency = local_update.dependency_program(project, root)
-        head = git_output(dependency, ['rev-parse', 'HEAD'], run_command)
-        if local_update.locked_git_revision(locked.get(package, '')) != head:
-            raise ValueError(
-                f'{program.name}: uv.lock does not pin the current {project} release'
-            )
-
-
-def git_output(
-    program: update.Program, arguments: list[str], run_command: update.RunCommand
-) -> str:
-    result = update.run_step(
-        program.name,
-        'release preflight',
-        ['git', '-C', str(program.directory), *arguments],
-        run_command,
-    )
-    if not result.ok:
-        raise ValueError(f'{program.name}: {result.output.strip()}')
-    return result.output.strip()
 
 
 SUSPECTS = [

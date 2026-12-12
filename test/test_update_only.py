@@ -1,0 +1,68 @@
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+from showco.deployment import deploy, local_update, releases
+
+
+def test_update_only_uses_all_suspects_without_provisioning(tmp_path: Path) -> None:
+    with (
+        mock.patch.object(deploy.machine_role, 'machine_role', return_value=''),
+        mock.patch.object(
+            deploy.provision, 'local_checkout_directory', return_value=tmp_path
+        ),
+        mock.patch.object(releases, 'plan_releases', return_value=[]) as refresh,
+        mock.patch.object(local_update, 'prepare_local_repositories') as prepare,
+        mock.patch.object(deploy.provision, 'resolved_config') as config,
+        mock.patch.object(releases, 'execute', return_value=False) as publish,
+    ):
+        assert deploy.main(['--update-only', '--suspects']) == 1
+        assert refresh.call_args.args[:2] == (releases.SUSPECTS, tmp_path)
+        prepare.assert_not_called()
+        config.assert_not_called()
+        assert refresh.call_args.kwargs['update_only']
+        assert publish.call_args.kwargs['update_only']
+
+
+@pytest.mark.parametrize(
+    'flag',
+    [
+        '--release',
+        '--release-only',
+        '--release-dry',
+        '--sync',
+        '--push',
+        '--target-machine',
+        '--remote',
+        '--upgrade',
+        '--media-only',
+        'recs',
+    ],
+)
+def test_update_only_rejects_mixed_modes(flag: str) -> None:
+    with pytest.raises(SystemExit, match='use --update-only'):
+        deploy.main(['--suspects', '--update-only', flag])
+
+
+def test_update_only_never_runs_on_the_target() -> None:
+    with (
+        mock.patch.object(deploy.machine_role, 'machine_role', return_value='target'),
+        pytest.raises(SystemExit, match='provisioning machine'),
+    ):
+        deploy.main(['--update-only'])
+
+
+def test_installed_command_finds_siblings_from_development_checkout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    checkout = tmp_path / 'showco'
+    source = checkout / 'showco' / 'provision'
+    source.mkdir(parents=True)
+    (source / 'provision.py').touch()
+    monkeypatch.chdir(checkout)
+    monkeypatch.setattr(
+        deploy.provision, 'PROVISION_DIR', tmp_path / 'site-packages/showco/provision'
+    )
+    assert deploy.provision.local_checkout_directory() == tmp_path

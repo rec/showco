@@ -23,12 +23,25 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def run(options: provision.DeployOptions) -> int:
+    if options.update_only:
+        extra = options.model_dump(
+            exclude_defaults=True, exclude={'update_only', 'suspects', 'repositories'}
+        )
+        if extra or (options.suspects and options.repositories is not None):
+            sys.exit('ERROR: use --update-only alone, with --suspects or with names')
+        machine_role.require_provisioning_machine('showco deploy --update-only')
+        selected = (
+            releases.SUSPECTS
+            if options.suspects
+            else update.selected_repositories(options.repositories or [])
+        )
+        return prepare_releases(options, selected)
     if options.suspects and (
         options.repositories is not None
         or not (options.release_only or options.release_dry)
     ):
         sys.exit(
-            'ERROR: use --suspects with --release-dry or --release-only '
+            'ERROR: use --suspects with --update-only, --release-dry or --release-only '
             'and no repository names'
         )
     selected = update.selected_repositories(options.repositories or [])
@@ -61,6 +74,8 @@ def run(options: provision.DeployOptions) -> int:
         or options.teardown
     ):
         sys.exit('ERROR: pass media selections and --stop-streamo to --media-only')
+    if release_requested and options.autosquash is not None:
+        sys.exit('ERROR: release options cannot autosquash local commits')
     if release_requested > 1:
         sys.exit('ERROR: choose one of --release, --release-only, and --release-dry')
     if release_requested and (
@@ -272,20 +287,18 @@ def prepare_releases(options: provision.DeployOptions, selected: list[str]) -> i
     try:
         if options.release_dry:
             releases.preview(
-                releases.plan_releases(selected, root, run_command), sys.stdout
+                releases.plan_releases(selected, root, run_command),
+                sys.stdout,
+                run_command,
             )
             return 0
-        if not local_update.prepare_local_repositories(
-            selected,
-            root,
-            run_command,
-            sys.stdout,
-            autosquash=options.autosquash
-            if options.autosquash is not None
-            else DEFAULT_AUTOSQUASH_LIMIT,
-        ):
-            return 1
-        plans = releases.plan_releases(selected, root, run_command)
-        return int(not releases.publish(plans, root, run_command, sys.stdout))
+        plans = releases.plan_releases(
+            selected, root, run_command, update_only=options.update_only
+        )
+        return int(
+            not releases.execute(
+                plans, run_command, sys.stdout, update_only=options.update_only
+            )
+        )
     except (OSError, ValueError) as error:
         sys.exit(f'ERROR: {error}')

@@ -48,20 +48,45 @@ showco python 'CODE'           # run one Python expression on the target
 showco prepare-card            # prepare and eject an Imager-written SD card
 ```
 
-Run `showco deploy --release-dry --suspects` from the development checkout
-to preview all 18 sibling projects in dependency order. Without `--suspects`,
-the planner starts from the deployment projects. It includes a consumer
-when its dependency has a release pending or its lockfile is behind.
+### Updating and releasing the suspects
 
-Review any publication blockers first. The planner checks Git overrides in
-`tool.uv.override-dependencies` as well as `tool.uv.sources`.
-Local sibling paths and Git pins
-appear in the preview with a provisional version. Release candidates such
-as safaz 0.3.0rc1 require a separate version decision. Resolve blockers
-before publishing. The planner leaves their source choices unchanged.
-`--release-only --suspects` publishes minor releases without deploying and
-requires internal Git sources to follow main. Keep `--suspects` separate
-from repository names and from `--release`, which also deploys.
+Start in the showCo development checkout, with the other projects beside
+it. Use a clean `main` branch at the same commit as `origin/main` in each
+project. Finish or set aside local work first. Releases also require a
+clean list of untracked files.
+
+| Command | What it does |
+|---|---|
+| `showco deploy --release-dry --suspects` | Preview the dependency order, proposed versions, source changes and blockers offline. |
+| `showco deploy --update-only --suspects` | Use existing releases, test changes and push dependency commits. |
+| `showco deploy --release-only --suspects` | Update and release each project before moving on to its consumers. |
+| `showco deploy --release` | Release the deployment projects and their dependencies, then deploy after all succeed. |
+
+`--suspects` selects all 18 projects. Omit it for the deployment set or
+supply deployment repository names instead. Use `--push` or `--sync`
+separately if you intend to publish local history.
+
+For each provider showCo checks the stable `vX.Y.Z` tag on origin and
+looks for a file for that exact version on PyPI that hasn't been yanked.
+Consumer requirements get that minimum version in their existing dependency
+groups. Internal Python Git sources, overrides, sibling paths and Rust Git
+dependencies move to release tags. A release outside a declared range
+blocks the consumer. With `--update-only`, a provider may need a release
+before a consumer can update.
+
+showCo resolves external dependencies with uv and Cargo in a temporary
+clone. It updates exact package pins and checks changed projects with
+pytest, Ruff and ty, plus Cargo checks and tests for Rust workspaces.
+Only changed manifests and locks are committed and pushed. The offline
+preview cannot predict newly available external versions.
+
+`release.py` publishes a patch for dependency changes alone and a minor
+release for other pending commits. Decide major versions and release
+candidates separately. An unsuccessful project blocks its consumers.
+Independent projects continue. Check the errors, fix the cause and rerun.
+If a Git tag exists without its PyPI files, finish that publication first.
+
+### Reports and provisioning
 
 Reports retain the existing grouping of recording sessions separated by less
 than three hours (`--gap-hours` changes that threshold). Empty and trivial show

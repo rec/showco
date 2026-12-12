@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import re
 import sys
 import tomllib
+from collections.abc import Callable
 from enum import StrEnum, auto
 from pathlib import Path
 from typing import TextIO, cast
@@ -409,7 +411,11 @@ def locked_git_revision(source: str) -> str | None:
 
 
 def dependency_programs(
-    selected: list[str], root: Path, *, review: dict[str, list[str]] | None = None
+    selected: list[str],
+    root: Path,
+    *,
+    review: dict[str, list[str]] | None = None,
+    extra_dependencies: Callable[[Path], list[str]] | None = None,
 ) -> list[update.Program]:
     result: list[update.Program] = []
     visited: set[str] = set()
@@ -425,6 +431,9 @@ def dependency_programs(
         for dependency in github_sources(program, review=review).values():
             if dependency is not None:
                 visit(dependency)
+        if extra_dependencies:
+            for provider in extra_dependencies(program.directory):
+                visit(provider)
         visiting.remove(name)
         visited.add(name)
         result.append(program)
@@ -470,7 +479,10 @@ def github_sources(
         git, _, revision = url.strip().removeprefix('git+').rpartition('@')
         if not git or '/' in revision:
             raise ValueError(f'{path}: {name} needs an explicit Git revision')
-        override = {'git': git, 'branch' if revision == 'main' else 'rev': revision}
+        kind = 'branch' if revision == 'main' else 'rev'
+        if re.fullmatch(r'v\d+\.\d+\.\d+', revision):
+            kind = 'tag'
+        override = {'git': git, kind: revision}
         if name in sources and sources[name] != override:
             raise ValueError(f'{path}: conflicting Git sources for {name}')
         sources[name] = override
@@ -497,6 +509,10 @@ def github_sources(
                     f'{path}: source package {package} does not match GitHub project '
                     f'{repository}'
                 )
+            if re.fullmatch(r'v\d+\.\d+\.\d+', str(source.get('tag'))):
+                if review is not None:
+                    result[package] = repository
+                continue
             if source.get('branch') != 'main' or 'rev' in source or 'tag' in source:
                 if review is None:
                     raise ValueError(f'{path}: {package} must follow GitHub main')

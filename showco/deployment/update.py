@@ -529,6 +529,10 @@ def service_runner(
 
 
 def timeout(command: Sequence[str]) -> float:
+    if command and (
+        command[0] == 'cargo' or tuple(command[:2]) in (('uv', 'run'), ('uv', 'lock'))
+    ):
+        return 3600.0
     if tuple(command[:2]) == ('uv', 'sync'):
         return 600.0
     if command and command[0] in ('git', 'ssh', 'uv'):

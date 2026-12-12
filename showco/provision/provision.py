@@ -66,9 +66,13 @@ class DeployOptions(BaseModel, frozen=True):
     release_dry: bool = Field(
         default=False, description='Show current and proposed release versions'
     )
+    update_only: bool = Field(
+        default=False,
+        description='Refresh and test internal uv locks without releasing or deploying',
+    )
     suspects: bool = Field(
         default=False,
-        description='Include all 18 suspects in a release without deployment',
+        description='Include all 18 suspects in updates or standalone releases',
     )
     repositories: Annotated[list[str] | None, tyro.conf.Positional] = None
     push: bool = False
@@ -340,4 +344,8 @@ def lyte_installation_config_path(provision_config: config.Config, root: Path) -
 
 
 def local_checkout_directory() -> Path:
+    if not (PROVISION_DIR.parents[1] / 'pyproject.toml').is_file():
+        checkout = Path.cwd()
+        if (checkout / 'showco' / 'provision' / 'provision.py').is_file():
+            return checkout.parent
     return PROVISION_DIR.parents[2]
