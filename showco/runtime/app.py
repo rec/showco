@@ -204,11 +204,13 @@ class ShowcoApp:
             return status
         with self.main_status_lock:
             recs = self.recs.status()
+            inputs = self.main_inputs.observe(recs)
             return self.unavailable_status().model_copy(
                 update={
                     'recs': recs,
                     'people_devices': self.device_inventory.devices(recs),
-                    'recording_inputs': self.main_inputs.observe(recs),
+                    'recording_inputs': inputs,
+                    'capture_readiness': self.main_inputs.capture_readiness,
                     'show_reconnecting': self.show.publish_requested
                     and self.show.reconnecting,
                     'show_stream_error': self.show.error,
@@ -386,11 +388,13 @@ class ShowcoApp:
             if self.music is not None
             else models.MusicStatus(),
         )
-        status = status.model_copy(update={'readiness': readiness.status(status)})
+        inputs = self.recording_inputs.observe(recs)
         status = status.model_copy(
             update={
                 'recording_progress': self.recording_progress.observe(recs),
-                'recording_inputs': self.recording_inputs.observe(recs),
+                'recording_inputs': inputs,
+                'readiness': readiness.status(status),
+                'capture_readiness': self.recording_inputs.capture_readiness,
             }
         )
         with self.incident_lock:

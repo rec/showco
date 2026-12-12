@@ -43,6 +43,7 @@ def recs(recorded_seconds: float) -> models.RecsStatus:
     return models.RecsStatus(
         service=models.ServiceStatus(name='recs', state='connected'),
         snapshot_available=True,
+        discovery_complete=True,
         recorded_seconds=recorded_seconds,
     )
 
@@ -220,7 +221,9 @@ def test_reports_one_missing_mixer_only_when_all_its_names_are_missing() -> None
     )
     status = recs(1).model_copy(update={'missing_audio_inputs': ['Primary']})
 
-    assert monitor.observe(status) == []
+    assert monitor.observe(status) == [
+        models.InputRecording(name='Mixer', message='Capture unconfirmed')
+    ]
     missing = status.model_copy(
         update={'missing_audio_inputs': ['Primary', 'Alternate']}
     )

@@ -12,6 +12,11 @@ class RecsSnapshotTests(unittest.TestCase):
     def test_receives_capture_and_write_evidence_for_each_input(self) -> None:
         control = mock.Mock(spec=RecsControlClient)
         document = snapshot()
+        document['configured_audio_inputs'] = {
+            'Desk': {'device': 'X18', 'source_key': 'x18-usb', 'channels': [17, 18]},
+            'Unplugged': None,
+        }
+        document['discovery_complete'] = True
         document['missing_audio_inputs'] = ['Unplugged']
         document['rows'] = [
             {
@@ -39,6 +44,10 @@ class RecsSnapshotTests(unittest.TestCase):
         assert channel.write_requested is False
         assert channel.capture_age_seconds == 0.3
         assert status.missing_audio_inputs == ['Unplugged']
+        assert status.discovery_complete
+        assert status.configured_audio_inputs['Unplugged'] is None
+        desk = status.configured_audio_inputs['Desk']
+        assert desk and desk.channels == [17, 18]
 
     def test_reads_complete_status_snapshot(self) -> None:
         control = mock.Mock(spec=RecsControlClient)

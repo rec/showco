@@ -10,14 +10,80 @@ from io import BytesIO
 from threading import BoundedSemaphore, Event, Lock, Thread, current_thread
 from unittest import mock
 
+from reccy.checks import Outcome
+from recs.daemon.gui_protocol import ConfiguredInput
+
 from showco.runtime import gui_schema, models, music, rehearsal, server
 from showco.runtime.app import ShowcoApp
 from showco.runtime.lyte import LyteClient
+from showco.runtime.mixer import MixerSpec
 from showco.runtime.server import MAX_WAVEFORM_CONNECTIONS, ShowcoHandler, ShowcoServer
 from showco.x18.music import MusicPlayerStatus
 
 
 class ServerTests(unittest.TestCase):
+    def test_service_readiness_and_capture_use_one_recorder_snapshot(self) -> None:
+        recorder = mock.Mock()
+        app = ShowcoApp(
+            recorder,
+            rehearsal.RehearsalStreamoClient(),
+            rehearsal.RehearsalSystemMonitor(),
+            rehearsal.RehearsalMixersMonitor(),
+            mixer_specs=[MixerSpec(name='Desk', audio_device_names=['Primary', 'Alt'])],
+        )
+        mic = models.ChannelLevel(
+            name='Voice',
+            state='present',
+            device='USB',
+            source_key='key',
+            channels=[1],
+            capture_age_seconds=0.1,
+            capture_running=True,
+            write_requested=False,
+            recorded_seconds=0,
+        )
+        snapshot = models.RecsStatus(
+            service=models.ServiceStatus(name='recs', state='connected'),
+            snapshot_available=True,
+            discovery_complete=True,
+            missing_audio_inputs=['Primary', 'Alt'],
+            configured_audio_inputs={
+                'Primary': None,
+                'Alt': None,
+                'Mic': ConfiguredInput(device='USB', source_key='key', channels=[1]),
+            },
+            channels=[mic],
+            disk=models.RecordingDiskStatus(
+                path='/recordings', used_bytes=1, free_bytes=2, total_bytes=3
+            ),
+        )
+        recorder.status.return_value = snapshot
+        status = app.status()
+        recorder.status.assert_called_once()
+        assert status.readiness.ready
+        assert status.capture_readiness
+        assert [r.key for r in status.capture_readiness.failures] == ['mixer:Desk']
+        assert not status.recording_coverage.ok
+
+        alternate = mic.model_copy(update={'source_key': 'alt', 'device': 'Alt USB'})
+        recorder.status.return_value = snapshot.model_copy(
+            update={'channels': [mic, alternate]}
+        )
+        status = app.status()
+        assert status.capture_readiness and status.capture_readiness.ok
+
+        recorder.status.return_value = snapshot.model_copy(
+            update={'channels': [alternate], 'discovery_complete': False}
+        )
+        status = app.status()
+        assert status.capture_readiness
+        (failure,) = status.capture_readiness.failures
+        assert failure.key == 'input:Mic' and failure.outcome == Outcome.unknown
+        assert not status.recording_coverage.ok
+
+        recorder.status.return_value = snapshot.model_copy(update={'paused': True})
+        assert app.status().capture_readiness is None
+
     def test_shutdown_attempts_every_cleanup_and_retains_errors(self) -> None:
         server = object.__new__(ShowcoServer)
         server.performance = mock.Mock()

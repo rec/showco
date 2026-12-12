@@ -4,6 +4,7 @@ import time
 from collections.abc import Callable, Sequence
 
 from pydantic import BaseModel
+from reccy.checks import Outcome, Report, Result
 
 from . import models
 from .mixer import MixerSpec
@@ -78,10 +79,12 @@ class InputMonitor:
     ) -> None:
         self.clock = clock
         self.mixer_specs = mixer_specs
+        self.capture_readiness: Report | None = None
         self.session: tuple[str | None, str | None] | None = None
         self.tracks: dict[tuple[str, tuple[int, ...]], InputSample] = {}
 
     def observe(self, recs: models.RecsStatus) -> list[models.InputRecording]:
+        self.capture_readiness = capture_readiness(recs, self.mixer_specs)
         current = recs.service.state == 'connected' and recs.snapshot_available
         session = (recs.instance_token, recs.session_directory)
         if self.session != session or not current or recs.paused:
@@ -115,43 +118,73 @@ class InputMonitor:
             inputs.append(input_recording(name, channel, sample, now, offline=offline))
             observed[key] = sample
         self.tracks = observed
-        if not recs.paused:
+        if self.capture_readiness:
             inputs.extend(
                 models.InputRecording(
-                    name=s, message='Configured input unavailable', fault=True
+                    name=r.key.partition(':')[2],
+                    message=r.detail,
+                    fault=r.outcome == Outcome.failed,
                 )
-                for s in missing_recording_inputs(recs, self.mixer_specs)
+                for r in self.capture_readiness.failures
             )
         return inputs
 
 
-def missing_recording_inputs(
+def capture_readiness(
     recs: models.RecsStatus, mixer_specs: Sequence[MixerSpec]
-) -> list[str]:
-    if not recs.missing_audio_inputs:
-        return []
-    missing = dict.fromkeys(recs.missing_audio_inputs)
-    capturing = {
-        c.device
+) -> Report | None:
+    """Check capture independently of service connectivity and write progress."""
+    if recs.paused:
+        return None
+    current = recs.service.state == 'connected' and recs.snapshot_available
+    fresh = [
+        c
         for c in recs.channels
-        if c.capture_running is True
+        if current
+        and c.capture_running is True
         and c.capture_age_seconds is not None
-        and c.capture_age_seconds <= CAPTURE_STALE_SECONDS
-    }
-    missing_mixers = []
+        and 0 <= c.capture_age_seconds <= CAPTURE_STALE_SECONDS
+    ]
+    missing = set(recs.missing_audio_inputs)
+    results = []
+
+    def observe(key: str, captured: bool, absent: bool) -> None:
+        if captured:
+            outcome, message = Outcome.passed, 'Receiving samples'
+        elif current and recs.discovery_complete and absent:
+            outcome, message = Outcome.failed, 'Configured input unavailable'
+        else:
+            outcome, message = Outcome.unknown, 'Capture unconfirmed'
+        results.append(Result(key=key, outcome=outcome, detail=message))
+
+    grouped = set()
     for spec in mixer_specs:
         names = tuple(spec.audio_device_names)
-        if not names:
+        if names:
+            grouped.update(names)
+            observe(
+                f'mixer:{spec.name}',
+                any(c.device.startswith(names) for c in fresh),
+                missing.issuperset(names),
+            )
+    configured = recs.configured_audio_inputs
+    for name in dict.fromkeys([*configured, *recs.missing_audio_inputs]):
+        if name in grouped:
             continue
-        # One mixer may report any of its configured device names. On some
-        # backends, an open input can disappear from discovery during capture.
-        if all(n in missing for n in names) and not any(
-            d.startswith(names) for d in capturing
-        ):
-            missing_mixers.append(spec.name)
-        for name in names:
-            missing.pop(name, None)
-    return [*missing_mixers, *missing]
+        target = configured.get(name)
+        captured = (
+            any(
+                c.source_key == target.source_key
+                and set(target.channels).issubset(c.channels)
+                for c in fresh
+            )
+            if target
+            else any(c.device == name for c in fresh)
+        )
+        observe(f'input:{name}', captured, name in missing)
+    if not results:
+        return None
+    return Report(results=results, required=[r.key for r in results])
 
 
 def input_recording(

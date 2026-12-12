@@ -4,6 +4,8 @@ from datetime import datetime
 from pathlib import Path
 
 from pydantic import BaseModel, Field, computed_field
+from reccy.checks import Report
+from recs.daemon.gui_protocol import ConfiguredInput
 from recs.musicians import MusicianAssignments
 
 
@@ -108,6 +110,10 @@ class RecsStatus(BaseModel, frozen=True):
     channel_musicians: MusicianAssignments = Field(default_factory=dict)
     devices: list[AudioDevice] = Field(default_factory=list)
     offline_sources: list[str] = Field(default_factory=list)
+    configured_audio_inputs: dict[str, ConfiguredInput | None] = Field(
+        default_factory=dict
+    )
+    discovery_complete: bool = False
     missing_audio_inputs: list[str] = Field(default_factory=list)
     errors: list[ErrorRecord] = Field(default_factory=list)
     snapshot_error: str | None = None
@@ -338,6 +344,7 @@ class ShowStatus(BaseModel, frozen=True):
     mixers: list[MixerStatus] = Field(default_factory=list)
     readiness: ReadinessStatus = Field(default_factory=ReadinessStatus)
     incidents: list[Incident] = Field(default_factory=list)
+    capture_readiness: Report | None = None
     recording_progress: RecordingProgress = Field(default_factory=RecordingProgress)
     recording_inputs: list[InputRecording] = Field(default_factory=list)
     input_checks: list[InputCheck] = Field(default_factory=list)

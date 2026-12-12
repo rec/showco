@@ -15,6 +15,20 @@
   check whether the Pi is shutting down. If it stays up, check recording
   and resume on `/performance` if needed.
 
+## Reading input coverage
+
+Service readiness checks the recorder, storage and other services. Look
+at Recording inputs on `/show` to check capture. While recording is
+enabled, each mixer with audio needs fresh samples from one of its device
+names. Each separately configured input needs its own samples. A running
+input can keep sending samples after it disappears from discovery.
+
+“Capture unconfirmed” means showCo lacks current evidence. A failed
+discovery scan alone cannot establish that an input is missing. A write
+stall is separate. Samples can still arrive while recording has stopped
+advancing. The full status includes the per-input `capture_readiness`
+report when there are required inputs and recording is enabled.
+
 ## After a show
 
 From the provisioning computer, compare the latest show with the previous one.

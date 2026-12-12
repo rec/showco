@@ -9,6 +9,7 @@ from typing import TypeIs
 
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from reccy.protocol import rpc
+from recs.daemon.gui_protocol import ConfiguredInput
 from recs.musicians import MusicianAssignments
 
 from . import models
@@ -16,6 +17,7 @@ from .recs_control import RecsControlClient
 
 STATUS_SNAPSHOT_CACHE_SECONDS = 1.0
 STATUS_SNAPSHOT_TIMEOUT_SECONDS = 0.25
+AUDIO_INPUTS = TypeAdapter(dict[str, ConfiguredInput | None])
 MUSICIAN_ASSIGNMENTS = TypeAdapter(MusicianAssignments)
 
 
@@ -30,6 +32,10 @@ class SnapshotStatus(BaseModel, frozen=True):
     rows: list[dict[str, object]] = Field(default_factory=list)
     channel_musicians: MusicianAssignments = Field(default_factory=dict)
     devices: list[models.AudioDevice] = Field(default_factory=list)
+    configured_audio_inputs: dict[str, ConfiguredInput | None] = Field(
+        default_factory=dict
+    )
+    discovery_complete: bool = False
     missing_audio_inputs: list[str] = Field(default_factory=list)
     errors: list[models.ErrorRecord] = Field(default_factory=list)
     disk: models.RecordingDiskStatus | None = None
@@ -124,6 +130,12 @@ def snapshot_status(value: object) -> SnapshotStatus | str:
     session = value.get('session_directory')
     instance = value.get('instance')
     token = instance.get('start_token') if object_dict(instance) else None
+    try:
+        configured = AUDIO_INPUTS.validate_python(
+            value.get('configured_audio_inputs', {})
+        )
+    except ValidationError:
+        return 'recs status snapshot has invalid configured audio inputs'
     missing = value.get('missing_audio_inputs', [])
     if not isinstance(missing, list) or not all(isinstance(s, str) for s in missing):
         return 'recs status snapshot has invalid missing audio inputs'
@@ -150,6 +162,8 @@ def snapshot_status(value: object) -> SnapshotStatus | str:
         rows=rows,
         channel_musicians=assignments,
         devices=audio_devices,
+        configured_audio_inputs=configured,
+        discovery_complete=value.get('discovery_complete') is True,
         missing_audio_inputs=missing,
         errors=errors,
         disk=disk,

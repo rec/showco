@@ -53,6 +53,8 @@ class RecsClient:
             channels=recs_channels.channel_levels(rows),
             channel_musicians=snapshot.channel_musicians,
             devices=snapshot.devices,
+            configured_audio_inputs=snapshot.configured_audio_inputs,
+            discovery_complete=snapshot.discovery_complete,
             missing_audio_inputs=snapshot.missing_audio_inputs,
             offline_sources=list(
                 dict.fromkeys(
