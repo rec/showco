@@ -23,6 +23,14 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def run(options: provision.DeployOptions) -> int:
+    if options.suspects and (
+        options.repositories is not None
+        or not (options.release_only or options.release_dry)
+    ):
+        sys.exit(
+            'ERROR: use --suspects with --release-dry or --release-only '
+            'and no repository names'
+        )
     selected = update.selected_repositories(options.repositories or [])
     split = options.no_media or options.media_only
     if options.no_media and options.media_only:
@@ -124,7 +132,9 @@ def run(options: provision.DeployOptions) -> int:
         sys.exit('ERROR: --remote cannot be combined with --push or --sync')
     release_selection = selected if update_requested else update.REPOSITORY_NAMES
     if options.release_only or options.release_dry:
-        return prepare_releases(options, release_selection)
+        return prepare_releases(
+            options, releases.SUSPECTS if options.suspects else release_selection
+        )
     if options.push or options.sync:
         local_root = provision.local_checkout_directory()
         if not local_update.prepare_local_repositories(

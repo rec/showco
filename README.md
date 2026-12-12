@@ -48,6 +48,18 @@ showco python 'CODE'           # run one Python expression on the target
 showco prepare-card            # prepare and eject an Imager-written SD card
 ```
 
+Run `showco deploy --release-dry --suspects` from the development checkout
+to preview all 18 sibling projects in dependency order. Without `--suspects`,
+the planner starts from the deployment projects. It includes a consumer
+when its dependency has a release pending or its lockfile is behind.
+
+Review any publication blockers first. Local sibling paths and Git pins
+appear in the preview with a provisional version. Resolve them explicitly
+before publishing. The planner leaves their source choices unchanged.
+`--release-only --suspects` publishes minor releases without deploying and
+requires internal Git sources to follow main. Keep `--suspects` separate
+from repository names and from `--release`, which also deploys.
+
 Reports retain the existing grouping of recording sessions separated by less
 than three hours (`--gap-hours` changes that threshold). Empty and trivial show
 groups are skipped before counting history offsets. Captured duration is the

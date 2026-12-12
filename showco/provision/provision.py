@@ -66,6 +66,10 @@ class DeployOptions(BaseModel, frozen=True):
     release_dry: bool = Field(
         default=False, description='Show current and proposed release versions'
     )
+    suspects: bool = Field(
+        default=False,
+        description='Include all 18 suspects in a release without deployment',
+    )
     repositories: Annotated[list[str] | None, tyro.conf.Positional] = None
     push: bool = False
     sync: bool = False

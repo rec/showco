@@ -6,7 +6,7 @@ from shutil import which
 from subprocess import run
 from typing import TextIO
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..provision.config import read_toml
 from . import local_update, update
@@ -17,6 +17,7 @@ class ReleasePlan(BaseModel, frozen=True):
     head: str
     version: str
     next_version: str | None = None
+    review: list[str] = Field(default_factory=list)
 
 
 def plan_releases(
@@ -25,15 +26,18 @@ def plan_releases(
     run_command: update.RunCommand,
 ) -> list[ReleasePlan]:
     plans: dict[str, ReleasePlan] = {}
-    for program in local_update.dependency_programs(selected, root):
+    review: dict[str, list[str]] = {}
+    for program in local_update.dependency_programs(selected, root, review=review):
         version = project_version(program.directory)
         head = git_output(program, ['log', '-1', '--format=%H%x00%s'], run_command)
         revision, separator, subject = head.partition('\0')
         if not revision or not separator:
             raise ValueError(f'{program.name}: could not read the latest commit')
         next_version = None
-        if subject != f'Release v{version}' or has_new_dependency_release(
-            program, plans
+        if (
+            subject != f'Release v{version}'
+            or program.name in review
+            or has_new_dependency_release(program, plans)
         ):
             major, minor, _ = map(int, version.split('.'))
             next_version = f'{major}.{minor + 1}.0'
@@ -42,6 +46,7 @@ def plan_releases(
             head=revision,
             version=version,
             next_version=next_version,
+            review=review.get(program.name, []),
         )
     return list(plans.values())
 
@@ -50,11 +55,16 @@ def preview(plans: list[ReleasePlan], output: TextIO) -> None:
     for item in plans:
         proposed = item.next_version or 'unchanged'
         print(f'{item.program.name}: {item.version} -> {proposed}', file=output)
+        for issue in item.review:
+            print(f'  Publication blocked: {issue}', file=output)
 
 
 def publish(
     plans: list[ReleasePlan], root: Path, run_command: update.RunCommand, output: TextIO
 ) -> bool:
+    for item in plans:
+        if item.review:
+            raise ValueError(f'{item.program.name}: {item.review[0]}')
     candidates = [p for p in plans if p.next_version is not None]
     if not candidates:
         print('No projects need a release.', file=output)
@@ -167,3 +177,25 @@ def git_output(
     if not result.ok:
         raise ValueError(f'{program.name}: {result.output.strip()}')
     return result.output.strip()
+
+
+SUSPECTS = [
+    'arpeg',
+    'baccy',
+    'cntrl',
+    'dvice',
+    'enge',
+    'envelfo',
+    'lyte',
+    'middy',
+    'nmr',
+    'reccy',
+    'recs',
+    'safaz',
+    'showco',
+    'slyde',
+    'streamo',
+    'tinkly',
+    'tuney',
+    'ufor',
+]

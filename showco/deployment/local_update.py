@@ -408,7 +408,9 @@ def locked_git_revision(source: str) -> str | None:
     return revision if separator and revision else None
 
 
-def dependency_programs(selected: list[str], root: Path) -> list[update.Program]:
+def dependency_programs(
+    selected: list[str], root: Path, *, review: dict[str, list[str]] | None = None
+) -> list[update.Program]:
     result: list[update.Program] = []
     visited: set[str] = set()
     visiting: set[str] = set()
@@ -420,8 +422,9 @@ def dependency_programs(selected: list[str], root: Path) -> list[update.Program]
             raise ValueError(f'GitHub dependency cycle includes {name}')
         visiting.add(name)
         program = dependency_program(name, root)
-        for dependency in internal_dependency_projects(program):
-            visit(dependency)
+        for dependency in github_sources(program, review=review).values():
+            if dependency is not None:
+                visit(dependency)
         visiting.remove(name)
         visited.add(name)
         result.append(program)
@@ -444,11 +447,9 @@ def github_source_packages(program: update.Program) -> list[str]:
     return list(github_sources(program))
 
 
-def internal_dependency_projects(program: update.Program) -> list[str]:
-    return [name for name in github_sources(program).values() if name is not None]
-
-
-def github_sources(program: update.Program) -> dict[str, str | None]:
+def github_sources(
+    program: update.Program, *, review: dict[str, list[str]] | None = None
+) -> dict[str, str | None]:
     path = program.directory / 'pyproject.toml'
     if not path.is_file():
         return {}
@@ -465,6 +466,13 @@ def github_sources(program: update.Program) -> dict[str, str | None]:
         if not isinstance(package, str) or not isinstance(source, dict):
             raise ValueError(f'{path} has an invalid source entry')
         git = source.get('git')
+        if review is not None and isinstance(local := source.get('path'), str):
+            if Path(local).parts == ('..', package) and package != '..':
+                review.setdefault(program.name, []).append(
+                    f'{package} uses local path {local}'
+                )
+                result[package] = package
+                continue
         if not isinstance(git, str):
             raise ValueError(
                 f'{path}: {package} must use a GitHub git source, not a local source'
@@ -477,7 +485,12 @@ def github_sources(program: update.Program) -> dict[str, str | None]:
                     f'{repository}'
                 )
             if source.get('branch') != 'main' or 'rev' in source or 'tag' in source:
-                raise ValueError(f'{path}: {package} must follow GitHub main')
+                if review is None:
+                    raise ValueError(f'{path}: {package} must follow GitHub main')
+                pin = source.get('rev') or source.get('tag') or source.get('branch')
+                review.setdefault(program.name, []).append(
+                    f'{package} does not follow main ({pin})'
+                )
             result[package] = repository
         else:
             result[package] = None
@@ -495,7 +508,7 @@ def github_repository(git: str, path: Path, package: str) -> tuple[str, str]:
             f'{path}: {package} must use a GitHub repository via HTTPS or SSH'
         )
     owner, repository = parts
-    if not repository.endswith('.git') or not owner or repository == '.git':
+    if not owner or repository.removesuffix('.git') in {'', '.', '..'}:
         raise ValueError(f'{path}: {package} has an invalid GitHub repository')
     return owner, repository.removesuffix('.git')
 

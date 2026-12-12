@@ -62,6 +62,46 @@ def test_release_plan_propagates_new_and_pending_releases_in_dependency_order(
     ]
 
 
+def test_suspects_preview_orders_all_projects_and_explains_blockers(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for name in releases.SUSPECTS:
+        project(tmp_path, name, {})
+    (tmp_path / 'baccy' / 'pyproject.toml').write_text(
+        '[project]\nname = "baccy"\nversion = "1.2.3"\n'
+        '[tool.uv.sources]\nreccy = { path = "../reccy" }\n'
+        'ufor = { git = "https://github.com/rec/ufor", rev = "abc" }\n'
+    )
+    with (
+        mock.patch.object(deploy.machine_role, 'require_provisioning_machine'),
+        mock.patch.object(
+            deploy.provision, 'local_checkout_directory', return_value=tmp_path
+        ),
+        mock.patch.object(releases, 'git_output', return_value='head\0Release v1.2.3'),
+        mock.patch.object(local_update, 'prepare_local_repositories') as prepare,
+        mock.patch.object(releases, 'run') as publisher,
+    ):
+        assert deploy.main(['--suspects', '--release-dry']) == 0
+        output = capsys.readouterr().out
+        names = [s.split(':')[0] for s in output.splitlines() if not s.startswith(' ')]
+        assert len(set(names)) == len(names) == 18
+        assert names.index('reccy') < names.index('baccy')
+        assert names.index('ufor') < names.index('baccy')
+        assert 'reccy uses local path ../reccy' in output
+        assert 'ufor does not follow main (abc)' in output
+        prepare.assert_not_called()
+        plans = releases.plan_releases(releases.SUSPECTS, tmp_path, mock.Mock())
+        with pytest.raises(ValueError, match='baccy: reccy uses local path'):
+            releases.publish(plans, tmp_path, mock.Mock(), StringIO())
+        publisher.assert_not_called()
+
+
+@pytest.mark.parametrize('args', [['--release'], [], ['--release-only', 'recs']])
+def test_suspects_never_selects_a_deployment(args: list[str]) -> None:
+    with pytest.raises(SystemExit, match='use --suspects'):
+        deploy.main(['--suspects', *args])
+
+
 def test_release_only_publishes_and_stops_before_deployment() -> None:
     operations = mock.Mock()
     with (
