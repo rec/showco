@@ -130,6 +130,7 @@ class StreamoClient:
         if stream_state not in {
             'stopped',
             'starting',
+            'recovering',
             'publishing',
             'streaming',
             'muted',
@@ -234,6 +235,18 @@ def _closing(value: object) -> ClosingStatus | None:
 def _health_error(status: dict[str, object], stream_state: str) -> str | None:
     if error := _string(status.get('last_error')):
         return error
+    if stream_state == 'recovering':
+        return _string(status.get('publish_error')) or 'streamO is retrying publication'
+    audio = _dictionary(status.get('audio_input')) or {}
+    paused = audio.get('intentional_pause') is True
+    if stream_state in ACTIVE_STREAM_STATES or stream_state == 'starting':
+        if 'output_stalled' in _strings(status.get('warnings')):
+            return 'streamO encoder output has stalled'
+        if not paused:
+            if error := _string(status.get('audio_error')):
+                return error
+            if audio.get('connected') is False:
+                return 'streamO has lost its audio input'
     if stream_state in ACTIVE_STREAM_STATES and status.get('service') == 'twitch':
         if error := _string(status.get('remote_health_error')):
             return error
@@ -251,6 +264,8 @@ def _health_error(status: dict[str, object], stream_state: str) -> str | None:
         return None
     if not bool(status.get('ffmpeg_alive')):
         return 'streamO encoder is not running'
+    if paused:
+        return None
     if (last_audio_at := _float(status.get('last_audio_at'))) is None:
         return 'streamO has not received audio'
     if (stalled_seconds := time.time() - last_audio_at) > AUDIO_STALE_SECONDS:

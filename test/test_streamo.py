@@ -207,6 +207,32 @@ if __name__ == '__main__':
     unittest.main()
 
 
+def test_retry_retains_the_failure_and_stop_control() -> None:
+    status = FakeStreamoClient(
+        {'state': 'recovering', 'last_error': 'Connection dropped'}
+    ).status()
+    assert status.stream_state == 'recovering'
+    assert status.service.last_error == 'Connection dropped'
+    assert not status.toggle_starts_stream
+
+
+def test_synthetic_audio_does_not_hide_loss_or_encoder_stalls() -> None:
+    data = {
+        'state': 'streaming',
+        'ffmpeg_alive': True,
+        'last_audio_at': time.time(),
+        'audio_input': {'connected': False, 'intentional_pause': False},
+        'audio_error': 'Waiting for recs audio',
+    }
+    status = FakeStreamoClient(data).status()
+    assert status.service.last_error == 'Waiting for recs audio'
+    data['audio_input'] = {'connected': False, 'intentional_pause': True}
+    assert FakeStreamoClient(data).status().service.state == 'connected'
+    data['warnings'] = ['output_stalled']
+    status = FakeStreamoClient(data).status()
+    assert status.service.last_error == 'streamO encoder output has stalled'
+
+
 def test_invalid_stream_states_are_not_healthy() -> None:
     client = StreamoClient()
     for payload in [{}, {'state': None}, {'state': 'unknown'}]:
