@@ -185,11 +185,11 @@ def test_recording_metrics_and_issues_are_read_only(
 ) -> None:
     before = {p.name: p.read_bytes() for p in recording_directory.iterdir()}
     limitations: list[str] = []
-    sessions = report_scan.recording_sessions(
+    sessions = report_scan.session_windows(
         [recording_directory, recording_directory], limitations
     )
     assert len(sessions) == 1
-    saved = sessions[0]
+    saved = report_scan.recording_session(Path(sessions[0].path))
     assert saved.total_bytes == (recording_directory / 'take.wav').stat().st_size
     assert {p.name: p.read_bytes() for p in recording_directory.iterdir()} == before
     result = saved.model_dump(mode='json', exclude={'path', 'total_bytes'})
@@ -201,7 +201,7 @@ def test_missing_media_is_reported_and_excluded_from_size(
     recording_directory: Path,
 ) -> None:
     (recording_directory / 'take.wav').rename(recording_directory / 'missing.wav')
-    saved = report_scan.recording_sessions([recording_directory], [])[0]
+    saved = report_scan.recording_session(recording_directory)
     assert saved.total_bytes == 0
     assert saved.audio_files == 0
     assert 'Media missing or unreadable: take.wav' in saved.issues
@@ -220,7 +220,7 @@ def test_unfinished_journal_is_not_silently_skipped(tmp_path: Path) -> None:
         )
     )
     writer.close()
-    saved = report_scan.recording_sessions([tmp_path], [])[0]
+    saved = report_scan.recording_session(tmp_path)
     assert saved.open
     assert saved.ended_at == START + timedelta(hours=1)
     assert saved.captured_seconds == 0
@@ -271,6 +271,12 @@ def test_collected_report_filters_saved_histories_to_the_show(
                     'disk_pause_occurred': True,
                 },
                 {
+                    'errors': None,
+                    'started_at': START.isoformat(),
+                    'ended_at': START.isoformat(),
+                },
+                [],
+                {
                     'started_at': START.isoformat(),
                     'ended_at': (START + timedelta(seconds=1)).isoformat(),
                     'cpu_peak_percent': 42,
@@ -295,10 +301,42 @@ def test_collected_report_filters_saved_histories_to_the_show(
     saved = report_scan.collect(3, tmp_path)
     assert saved.cpu_peak_percent == 42
     assert saved.minimum_free_bytes == 1234
+    for line in (2, 3):
+        assert any(s.endswith(f'2026-10-16.jsonl:{line}') for s in saved.limitations)
     assert 'showCo: X18 offline' in saved.issues
     assert 'showCo: old error' not in saved.issues
     assert 'Recording paused because disk space was low' not in saved.issues
     assert 'User service journal unavailable.' in saved.limitations
+    (monitoring.parent / 'incidents.json').write_text('[]')
+    assert any(
+        'Incident history incomplete' in s
+        for s in report_scan.collect(3, tmp_path).limitations
+    )
+
+
+def test_latest_report_skips_full_reads_of_historical_journals(tmp_path: Path) -> None:
+    latest = make_recording(tmp_path / 'latest', seconds=61)
+    for day in range(1, 101):
+        path = tmp_path / str(day)
+        path.mkdir()
+        start = START - timedelta(days=day)
+        writer = session_record.SessionRecordWriter(
+            path / 'session-record.jsonl', start.isoformat()
+        )
+        writer.write(
+            session_record.SessionFooter(
+                ended_at=(start + timedelta(hours=4)).isoformat(),
+                duration_seconds=14400,
+            )
+        )
+        writer.close()
+    with mock.patch.object(
+        session_record, 'read_entries', wraps=session_record.read_entries
+    ) as read:
+        windows = report_scan.session_windows([tmp_path], [])
+        assert len(windows) == 101
+        assert report_scan.select_sessions(windows, 3)[0].path == str(latest)
+        read.assert_called_once_with(latest / 'session-record.jsonl')
 
 
 def test_open_recording_uses_saved_evidence_not_report_time(
@@ -312,7 +350,7 @@ def test_open_recording_uses_saved_evidence_not_report_time(
         source='X18',
     )
     journal_path.write_text('\n'.join([*lines[:-1], event.model_dump_json()]) + '\n')
-    saved = report_scan.recording_sessions([recording_directory], [])[0]
+    saved = report_scan.recording_session(recording_directory)
     assert saved.open
     assert saved.ended_at == START + timedelta(hours=1)
     assert saved.audio_files == 1
@@ -334,7 +372,7 @@ def test_report_flags_capture_loss_without_inventing_a_duration(
     with journal.open('a') as output:
         output.write(event.model_dump_json() + '\n')
 
-    saved = report_scan.recording_sessions([recording_directory], [])[0]
+    saved = report_scan.recording_session(recording_directory)
 
     assert saved.captured_seconds == 1
     assert (
@@ -451,7 +489,7 @@ def test_same_named_parallel_tracks_do_not_inflate_captured_duration(
     path.write_text(
         '\n'.join(e.model_dump_json() for e in [*entries, *duplicate]) + '\n'
     )
-    saved = report_scan.recording_sessions([recording_directory], [])[0]
+    saved = report_scan.recording_session(recording_directory)
     assert saved.tracks['X18: 17-18'] == 2
     assert saved.captured_seconds == 1
 
@@ -462,7 +500,7 @@ def test_unavailable_history_does_not_fall_back_to_latest_show(
     monkeypatch.setattr(report_scan, 'recording_roots', lambda home, limits: [])
     monkeypatch.setattr(
         report_scan,
-        'recording_sessions',
+        'session_windows',
         lambda roots, limits: [session('latest', 0, 1)],
     )
     run = mock.Mock()
@@ -482,7 +520,8 @@ def test_unfinalized_audio_qualifies_without_a_recording_document(
     # A stale or corrupt finalized document must have no influence on the report.
     (directory / 'recording.toml').write_text('not a recording document')
     limits: list[str] = []
-    saved = report_scan.recording_sessions([directory], limits)[0]
+    saved = report_scan.session_windows([directory], limits)[0]
+    assert isinstance(saved, report_scan.Session)
     assert saved.open
     assert saved.captured_seconds == 61
     assert report_scan.select_sessions([saved], 3) == [saved]
@@ -518,7 +557,7 @@ def test_audio_rate_comes_from_the_journal_clock_when_files_omit_it(
         )
     )
     path.write_text('\n'.join(e.model_dump_json() for e in entries) + '\n')
-    saved = report_scan.recording_sessions([recording_directory], [])[0]
+    saved = report_scan.recording_session(recording_directory)
     assert saved.captured_seconds == 1
 
 
@@ -528,7 +567,7 @@ def test_audio_headers_are_not_used_for_reported_duration(
     path = recording_directory / 'take.wav'
     content = path.read_bytes()
     path.write_bytes(b'broken' + content[6:])
-    saved = report_scan.recording_sessions([recording_directory], [])[0]
+    saved = report_scan.recording_session(recording_directory)
     assert saved.captured_seconds == 1
     assert saved.total_bytes == len(content)
 
@@ -549,7 +588,7 @@ def test_missing_audio_evidence_is_reported_instead_of_guessing(
         for e in entries
     ]
     path.write_text('\n'.join(e.model_dump_json() for e in entries) + '\n')
-    saved = report_scan.recording_sessions([recording_directory], [])[0]
+    saved = report_scan.recording_session(recording_directory)
     assert saved.audio_files == 1
     assert saved.captured_seconds == 0
     assert any('Audio duration unknown' in i for i in saved.issues)
@@ -559,7 +598,7 @@ def test_truncated_journal_keeps_saved_audio_totals(tmp_path: Path) -> None:
     directory = make_recording(tmp_path, seconds=61)
     path = directory / 'session-record.jsonl'
     path.write_text('\n'.join(path.read_text().splitlines()[:-1]) + '\n{"type":')
-    saved = report_scan.recording_sessions([directory], [])[0]
+    saved = report_scan.recording_session(directory)
     assert saved.open
     assert saved.captured_seconds == 61
     assert any('truncated final line' in i for i in saved.issues)
@@ -577,7 +616,7 @@ def test_open_file_is_counted_without_inventing_its_duration(
         (recording_directory / 'take.wav').read_bytes()
     )
     path.write_text('\n'.join(e.model_dump_json() for e in entries) + '\n')
-    saved = report_scan.recording_sessions([recording_directory], [])[0]
+    saved = report_scan.recording_session(recording_directory)
     assert saved.open
     assert saved.audio_files == 2
     assert saved.captured_seconds == 1
@@ -603,7 +642,7 @@ def test_encoding_variants_and_replayed_events_do_not_inflate_duration(
         (recording_directory / 'take.wav').read_bytes()
     )
     path.write_text('\n'.join(e.model_dump_json() for e in entries) + '\n')
-    saved = report_scan.recording_sessions([recording_directory], [])[0]
+    saved = report_scan.recording_session(recording_directory)
     assert saved.audio_files == 2
     assert saved.captured_seconds == 1
     assert saved.tracks['X18: 17-18'] == 1
@@ -625,7 +664,7 @@ def test_sequential_capture_clocks_do_not_merge_distinct_audio(
         (recording_directory / 'take.wav').read_bytes()
     )
     path.write_text('\n'.join(e.model_dump_json() for e in entries) + '\n')
-    saved = report_scan.recording_sessions([recording_directory], [])[0]
+    saved = report_scan.recording_session(recording_directory)
     assert saved.audio_files == 2
     assert saved.captured_seconds == 2
 
@@ -652,7 +691,7 @@ def test_midi_count_comes_from_finished_journal_records(
     )
     (recording_directory / 'midi.jsonl').write_text('\n')
     path.write_text('\n'.join(e.model_dump_json() for e in entries) + '\n')
-    saved = report_scan.recording_sessions([recording_directory], [])[0]
+    saved = report_scan.recording_session(recording_directory)
     assert saved.midi_messages == 12
 
 
@@ -666,7 +705,7 @@ def test_discarded_audio_is_excluded(recording_directory: Path) -> None:
     )
     entries.append(finish.model_copy(update={'type': 'file_discarded'}))
     path.write_text('\n'.join(e.model_dump_json() for e in entries) + '\n')
-    saved = report_scan.recording_sessions([recording_directory], [])[0]
+    saved = report_scan.recording_session(recording_directory)
     assert saved.audio_files == 0
     assert saved.captured_seconds == 0
     assert saved.total_bytes == 0
@@ -683,5 +722,5 @@ def test_journal_source_failures_keep_their_error_detail(
         value='capture process exited',
     )
     path.write_text(path.read_text() + event.model_dump_json() + '\n')
-    saved = report_scan.recording_sessions([recording_directory], [])[0]
+    saved = report_scan.recording_session(recording_directory)
     assert any('capture process exited' in i for i in saved.issues)

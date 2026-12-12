@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from typing import TextIO
 
-from ..provision import config, verify
+from reccy.runtime.files import atomic_output
+
+from ..provision import config, state, verify
 from ..runtime import gui_schema, services
 from . import update
 
@@ -19,9 +19,35 @@ def update_target(
     output: TextIO = sys.stdout,
     clear_settings: bool = False,
 ) -> int:
+    import fcntl
+
     provision_config = update.provisioning_config()
-    root = root or provision_config.paths.root
-    run_command = run_command or update.run_command_with_timeout
+    path = state.configuration_lock_path(provision_config)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print('Another provision or update is in progress.', file=output)
+            return 1
+        return _update_locked(
+            selected,
+            provision_config,
+            root or provision_config.paths.root,
+            run_command or update.run_command_with_timeout,
+            output,
+            clear_settings,
+        )
+
+
+def _update_locked(
+    selected: list[str],
+    provision_config: config.Config,
+    root: Path,
+    run_command: update.RunCommand,
+    output: TextIO,
+    clear_settings: bool,
+) -> int:
     programs = update.programs_for_repositories(
         update.expand_repository_selection(selected),
         root,
@@ -71,6 +97,26 @@ def update_target(
                     print(f'{program.name}: empty {label}', file=output)
                 return 1
             destination[program.name] = result.output.strip()
+        before, after = previous[program.name], targets[program.name]
+        for step, args in (
+            (
+                'upstream must contain target commits',
+                ['merge-base', '--is-ancestor', before, after],
+            ),
+            (
+                'check incoming paths',
+                ['read-tree', '--dry-run', '-m', '-u', before, after],
+            ),
+        ):
+            checked = update.run_step(
+                program.name,
+                step,
+                ['git', '-C', str(program.directory), *args],
+                run_command,
+            )
+            if not checked.ok:
+                update.report_failure(checked, output)
+                return 1
 
     if 'showco' in targets:
         candidate = update.run_step(
@@ -118,14 +164,6 @@ def update_target(
     )
     restore_settings = clear_settings and 'recs' in names
     saved_settings: bytes | None = None
-    if restore_settings:
-        try:
-            saved_settings = settings_path.read_bytes()
-        except FileNotFoundError:
-            pass
-        except OSError as error:
-            print(f'Cannot back up recs settings: {error}', file=output)
-            return 1
     try:
         stopped = stop_services(active_names, run_command)
         if 'showco' in restart_names and all(r.ok for r in stopped):
@@ -144,6 +182,11 @@ def update_target(
             )
         if update_publisher and all(r.ok for r in stopped):
             stopped.append(stop_publisher_for_update(run_command))
+        if restore_settings and all(r.ok for r in stopped):
+            try:
+                saved_settings = settings_path.read_bytes()
+            except FileNotFoundError:
+                pass
     except (OSError, KeyboardInterrupt) as error:
         print(f'Service shutdown interrupted: {error or "Interrupted"}', file=output)
         update.report_failures(
@@ -160,6 +203,7 @@ def update_target(
         return 1
 
     results: list[update.StepResult] = []
+    publisher_changed = False
     try:
         if restore_settings:
             results.append(
@@ -170,20 +214,10 @@ def update_target(
         if all(r.ok for r in results):
             results.extend(install_revisions(programs, targets, run_command))
         if update_publisher and all(r.ok for r in results):
-            results.append(
-                update.install_streamo_service(
-                    root, provision_config.network.user, run_command
-                )
+            publisher_changed = True
+            results.extend(
+                _install_publisher(root, provision_config.network.user, run_command)
             )
-            if results[-1].ok:
-                results.append(
-                    update.run_step(
-                        'streamo',
-                        'verify manual service',
-                        ['sh', '-c', verify.streamo_manual_service_command()],
-                        run_command,
-                    )
-                )
         if all(r.ok for r in results):
             results.extend(
                 restart_services(
@@ -223,25 +257,18 @@ def update_target(
         print('Rollback blocked: could not stop affected services.', file=output)
         return 1
     restored = install_revisions(programs, previous, run_command, restore=True)
+    if publisher_changed and all(r.ok for r in restored):
+        restored.extend(
+            _install_publisher(root, provision_config.network.user, run_command)
+        )
     update.report_failures(restored, output)
     if restore_settings:
         try:
             if saved_settings is None:
                 settings_path.unlink(missing_ok=True)
             else:
-                temporary_path: Path | None = None
-                try:
-                    with NamedTemporaryFile(
-                        dir=settings_path.parent, prefix='.settings-', delete=False
-                    ) as temporary:
-                        temporary_path = Path(temporary.name)
-                        temporary.write(saved_settings)
-                        temporary.flush()
-                        os.fsync(temporary.fileno())
-                    temporary_path.replace(settings_path)
-                finally:
-                    if temporary_path is not None:
-                        temporary_path.unlink(missing_ok=True)
+                with atomic_output(settings_path, sync=True) as temporary:
+                    temporary.write_bytes(saved_settings)
         except OSError as error:
             print(
                 f'Rollback incomplete: cannot restore recs settings: {error}',
@@ -263,6 +290,23 @@ def update_target(
     else:
         print('Previous versions restored, but service recovery failed.', file=output)
     return 1
+
+
+def _install_publisher(
+    root: Path, user: str, run_command: update.RunCommand
+) -> list[update.StepResult]:
+    installed = update.install_streamo_service(root, user, run_command)
+    if not installed.ok:
+        return [installed]
+    return [
+        installed,
+        update.run_step(
+            'streamo',
+            'verify manual service',
+            ['sh', '-c', verify.streamo_manual_service_command()],
+            run_command,
+        ),
+    ]
 
 
 def active_service_enablement(
@@ -389,7 +433,7 @@ def install_revisions(
                 '-C',
                 str(program.directory),
                 'reset',
-                '--hard',
+                '--keep',
                 revisions[program.name],
             ],
             run_command,

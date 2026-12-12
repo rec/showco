@@ -9,6 +9,7 @@ from unittest import mock
 import pytest
 
 from showco.deployment import target_update, update
+from showco.provision import state
 from showco.runtime import gui_schema
 
 
@@ -102,7 +103,7 @@ class Target:
 
 
 @pytest.fixture
-def target(monkeypatch: pytest.MonkeyPatch) -> Target:
+def target(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Target:
     target = Target()
     configuration = mock.Mock(
         network=mock.Mock(user='tom', web_port=17352),
@@ -111,6 +112,11 @@ def target(monkeypatch: pytest.MonkeyPatch) -> Target:
         gui_path=Path('showco/gui.toml'),
     )
     monkeypatch.setattr(update, 'provisioning_config', lambda: configuration)
+    monkeypatch.setattr(
+        state,
+        'configuration_lock_path',
+        lambda configuration: tmp_path / 'provision.lock',
+    )
 
     def service(
         name: str,
@@ -397,7 +403,15 @@ def test_explicit_settings_clear_is_restored_after_failed_update(
     path = tmp_path / '.config/recs/settings.json'
     path.parent.mkdir(parents=True)
     path.write_bytes(b'{"tracks": "operator settings"}\n')
-    original = path.read_bytes()
+    original = b'{"tracks":"final settings on stop"}'
+    run = target.run
+
+    def save_on_stop(command: Sequence[str]) -> CompletedProcess[str]:
+        if list(command)[-2:] == ['stop', 'recs.service'] and 'recs' in target.running:
+            path.write_bytes(original)
+        return run(command)
+
+    monkeypatch.setattr(target, 'run', save_on_stop)
     target.failure = 'sync'
 
     def clear(user: str, runner: update.RunCommand) -> update.StepResult:
@@ -522,3 +536,106 @@ def test_target_refresh_keeps_active_service_enablement(
     assert outcome == 0
     assert target.enablement['recs'] == enablement
     assert 'recs' in target.running
+
+
+@pytest.mark.parametrize('case', ['ahead', 'diverged', 'collision', 'unrelated'])
+def test_target_preflight_protects_local_commits_and_files(
+    target: Target, tmp_path: Path, case: str
+) -> None:
+    directory = tmp_path / 'recs'
+    directory.mkdir()
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            [
+                'git',
+                '-C',
+                str(directory),
+                '-c',
+                'user.name=Test',
+                '-c',
+                'user.email=test@example.org',
+                *args,
+            ],
+            check=True,
+            text=True,
+            capture_output=True,
+        ).stdout.strip()
+
+    git('init', '-b', 'main')
+    git('commit', '--allow-empty', '-m', 'base')
+    base = git('rev-parse', 'HEAD')
+    if case in {'diverged', 'ahead'}:
+        git('commit', '--allow-empty', '-m', 'target work')
+    old = git('rev-parse', 'HEAD')
+    incoming = directory / 'incoming'
+    incoming.write_text('new content')
+    git('add', 'incoming')
+    tree = git('write-tree')
+    new = (
+        base
+        if case == 'ahead'
+        else git('commit-tree', tree, '-p', base, '-m', 'published')
+    )
+    git('restore', '--staged', 'incoming')
+    if case != 'collision':
+        incoming.rename(directory / 'unrelated')
+    else:
+        incoming.write_text('operator data')
+    target.revisions['recs'] = old
+
+    def run(command: Sequence[str]) -> CompletedProcess[str]:
+        if command[0] == 'git' and command[2] == str(directory):
+            if command[-1] == '@{upstream}':
+                return CompletedProcess(command, 0, new, '')
+            if command[3] in {'read-tree', 'merge-base', 'reset', 'status'}:
+                return subprocess.run(command, text=True, capture_output=True)
+        return target.run(command)
+
+    result = target_update.update_target(
+        ['recs'], root=tmp_path, run_command=run, output=StringIO()
+    )
+    if case == 'unrelated':
+        assert result == 0
+        assert git('rev-parse', 'HEAD') == new
+        assert (directory / 'unrelated').read_text() == 'new content'
+    else:
+        assert result == 1
+        assert not any('stop' in c for c in target.commands)
+        assert git('rev-parse', 'HEAD') == old
+        if case == 'collision':
+            assert incoming.read_text() == 'operator data'
+
+
+def test_concurrent_update_cannot_enter_while_services_are_down(target: Target) -> None:
+    competing = Target()
+
+    def run(command: Sequence[str]) -> CompletedProcess[str]:
+        if command[0] == 'git' and command[3] == 'reset':
+            assert 'recs' not in target.running
+            assert deploy(competing) == 1
+            assert competing.commands == []
+        return target.run(command)
+
+    assert (
+        target_update.update_target(['recs'], root=Path('/code'), run_command=run) == 0
+    )
+
+
+def test_publisher_unit_is_reinstalled_from_previous_revision_on_rollback(
+    target: Target,
+) -> None:
+    installs = []
+    target.failure = 'manual-check'
+
+    def run(command: Sequence[str]) -> CompletedProcess[str]:
+        if 'daemon install --manual' in command[-1]:
+            installs.append(target.revisions['streamo'])
+        return target.run(command)
+
+    assert (
+        target_update.update_target(['streamo'], root=Path('/code'), run_command=run)
+        == 1
+    )
+    assert installs == ['new-streamo', 'old-streamo']
+    assert 'streamo' not in target.running

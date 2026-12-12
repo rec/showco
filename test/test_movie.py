@@ -1,7 +1,9 @@
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from shutil import which
+from threading import Barrier
 from unittest import mock
 
 import pytest
@@ -138,14 +140,41 @@ def test_movie_cache_reuses_validated_output_and_hashes_source_contents(
         first = movie.cached_movie(recipe, tmp_path, renderer, cache, offline=True)
         assert build.call_args.kwargs['offline'] is True
         assert movie.cached_movie(recipe, tmp_path, renderer, cache) == first
+        for damaged in (b'', b'bad'):
+            first.write_bytes(damaged)
+            assert (
+                movie.cached_movie(recipe, tmp_path, renderer, cache).read_bytes()
+                == b'old'
+            )
         source.write_bytes(b'new')
         second = movie.cached_movie(recipe, tmp_path, renderer, cache)
         (renderer / 'streamo/image_transform.py').write_text('changed motion')
         third = movie.cached_movie(recipe, tmp_path, renderer, cache)
     assert third != second
-    assert build.call_count == 3
+    assert build.call_count == 5
     assert first.read_bytes() == b'old'
     assert second.read_bytes() == b'new'
+
+    together = Barrier(2)
+
+    def concurrent_render(*args: object, **kwargs: object) -> None:
+        together.wait(timeout=3)
+        render(*args, **kwargs)
+
+    with (
+        mock.patch.object(
+            movie, 'run', return_value=subprocess.CompletedProcess([], 0, b'ffmpeg')
+        ),
+        mock.patch.object(movie, 'render_and_validate', side_effect=concurrent_render),
+        ThreadPoolExecutor(2) as pool,
+    ):
+        source.write_bytes(b'concurrent')
+        both = [
+            pool.submit(movie.cached_movie, recipe, tmp_path, renderer, cache)
+            for _ in range(2)
+        ]
+        assert both[0].result() == both[1].result()
+        assert both[0].result().read_bytes() == b'concurrent'
 
 
 def test_sibling_renderer_produces_a_validated_cache_entry(

@@ -16,9 +16,14 @@ def provisioning_fingerprint_path(provision_config: config.Config) -> Path:
     )
 
 
+def configuration_lock_path(provision_config: config.Config) -> Path:
+    return provisioning_fingerprint_path(provision_config).with_name('provision.lock')
+
+
 def lock_configuration(provision_config: config.Config, command: str) -> str:
-    directory = provisioning_fingerprint_path(provision_config).parent
-    lock = shlex.quote(str(directory / 'provision.lock'))
+    path = configuration_lock_path(provision_config)
+    directory = path.parent
+    lock = shlex.quote(str(path))
     return (
         f'mkdir -p -- {shlex.quote(str(directory))} && exec 9>{lock} || exit $?; '
         'flock -n 9 || { '

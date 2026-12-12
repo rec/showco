@@ -9,16 +9,20 @@ import re
 import subprocess
 import sys
 from collections import Counter
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 
 
-class Session(BaseModel, frozen=True):
+class SessionWindow(BaseModel, frozen=True):
     path: str
     started_at: datetime
     ended_at: datetime
+
+
+class Session(SessionWindow, frozen=True):
     open: bool = False
     audio_files: int = 0
     captured_seconds: float = 0.0
@@ -26,6 +30,15 @@ class Session(BaseModel, frozen=True):
     midi_messages: int = 0
     tracks: dict[str, float] = Field(default_factory=dict)
     issues: list[str] = Field(default_factory=list)
+
+
+class MonitoringEntry(BaseModel, frozen=True):
+    started_at: str
+    ended_at: str
+    cpu_peak_percent: float | None = Field(default=None, allow_inf_nan=False)
+    disk_minimum_free_bytes: int | None = None
+    disk_pause_occurred: bool = False
+    errors: dict[str, str] = Field(default_factory=dict)
 
 
 class Report(BaseModel, frozen=True):
@@ -45,25 +58,49 @@ def timestamp(value: str) -> datetime:
 
 
 def select_sessions(
-    sessions: list[Session], gap_hours: float, older: int = 0
+    sessions: Sequence[SessionWindow],
+    gap_hours: float,
+    older: int = 0,
+    *,
+    limitations: list[str] | None = None,
 ) -> list[Session]:
     """Select a qualifying show after grouping sessions by their end-to-start gaps."""
     if not math.isfinite(gap_hours) or gap_hours <= 0:
         raise ValueError('gap hours must be finite and greater than zero')
-    groups: list[list[Session]] = []
+    groups: list[list[SessionWindow]] = []
     end: datetime | None = None
     for session in sorted(sessions, key=lambda s: s.started_at):
         if end is None or session.started_at - end >= timedelta(hours=gap_hours):
             groups.append([])
         groups[-1].append(session)
         end = max(end, session.ended_at) if end else session.ended_at
-    qualifying = [
-        g
-        for g in groups
-        if sum(s.captured_seconds for s in g if s.audio_files > 0 and s.total_bytes > 0)
-        > 60
-    ]
-    return qualifying[-1 - older] if 0 <= older < len(qualifying) else []
+    for group in reversed(groups):
+        details = []
+        for window in group:
+            try:
+                details.append(
+                    window
+                    if isinstance(window, Session)
+                    else recording_session(Path(window.path))
+                )
+            except (OSError, ValueError) as error:
+                if limitations is None:
+                    raise
+                limitations.append(
+                    f'Cannot read {window.path}: {safe_message(str(error))}'
+                )
+        if (
+            sum(
+                s.captured_seconds
+                for s in details
+                if s.audio_files > 0 and s.total_bytes > 0
+            )
+            > 60
+        ):
+            if older == 0:
+                return details
+            older -= 1
+    return []
 
 
 def safe_message(message: str) -> str:
@@ -139,7 +176,7 @@ def recording_roots(home: Path, limitations: list[str]) -> list[Path]:
     return sorted({p.resolve() for p in roots if p.is_dir()})
 
 
-def recording_sessions(roots: list[Path], limitations: list[str]) -> list[Session]:
+def session_windows(roots: list[Path], limitations: list[str]) -> list[SessionWindow]:
     directories: set[Path] = set()
 
     def unreadable(error: OSError) -> None:
@@ -149,13 +186,38 @@ def recording_sessions(roots: list[Path], limitations: list[str]) -> list[Sessio
         for directory, _, files in os.walk(root, onerror=unreadable):
             if 'session-record.jsonl' in files:
                 directories.add(Path(directory).resolve())
-    sessions: list[Session] = []
+    sessions: list[SessionWindow] = []
     for path in sorted(directories):
         try:
-            sessions.append(recording_session(path))
+            sessions.append(_window(path))
         except (OSError, ValueError) as error:
             limitations.append(f'Cannot read {path}: {safe_message(str(error))}')
     return sessions
+
+
+def _window(path: Path) -> SessionWindow:
+    from recs.recording import session_record
+
+    # Finalized sessions have authoritative bounds on the first and last lines.
+    # Open, truncated and unusual journals need the full recs reader.
+    with (path / 'session-record.jsonl').open('rb') as journal:
+        first = journal.readline()
+        size = journal.seek(0, os.SEEK_END)
+        journal.seek(max(0, size - 4096))
+        tail = journal.read().splitlines()
+    if tail:
+        try:
+            header = session_record.SessionHeader.model_validate_json(first)
+            footer = session_record.SessionFooter.model_validate_json(tail[-1])
+            if header.type == 'header' and footer.type == 'footer':
+                return SessionWindow(
+                    path=str(path),
+                    started_at=timestamp(header.started_at),
+                    ended_at=timestamp(footer.ended_at),
+                )
+        except ValueError:
+            pass
+    return recording_session(path)
 
 
 def recording_session(path: Path) -> Session:
@@ -171,7 +233,7 @@ def recording_session(path: Path) -> Session:
         (e for e in reversed(entries) if isinstance(e, session_record.SessionFooter)),
         None,
     )
-    times = [timestamp(header.started_at)]
+    started_at = latest = timestamp(header.started_at)
     rates: dict[str, float] = {}
     files: dict[
         tuple[str, str], session_record.AudioFileRecord | session_record.EventFileRecord
@@ -189,10 +251,11 @@ def recording_session(path: Path) -> Session:
                 for g in entry.gaps
                 if g.reason not in {'silence_suppressed', 'short_capture'}
             )
-        elif isinstance(entry, session_record.SessionFooter):
-            times.append(timestamp(entry.ended_at))
-        elif not isinstance(entry, session_record.SessionHeader):
-            times.append(timestamp(entry.timestamp))
+        elif not isinstance(
+            entry, session_record.SessionHeader | session_record.SessionFooter
+        ):
+            if footer is None:
+                latest = max(latest, timestamp(entry.timestamp))
             if isinstance(entry, session_record.WarningRecord):
                 issues.append(entry.message)
             elif isinstance(entry, session_record.EventRecord):
@@ -231,6 +294,7 @@ def recording_session(path: Path) -> Session:
                 ):
                     files[file_key] = entry
 
+    del entries
     audio_files = midi_messages = 0
     sizes: dict[Path, int] = {}
     captures: dict[str, dict[tuple[str, int | str, int], float]] = {}
@@ -285,8 +349,8 @@ def recording_session(path: Path) -> Session:
     total_bytes = sum(sizes.values())
     return Session(
         path=str(path),
-        started_at=times[0],
-        ended_at=timestamp(footer.ended_at) if footer is not None else max(times),
+        started_at=started_at,
+        ended_at=timestamp(footer.ended_at) if footer is not None else latest,
         open=footer is None,
         audio_files=audio_files,
         captured_seconds=max(durations.values(), default=0.0),
@@ -314,9 +378,10 @@ def collect(gap_hours: float, home: Path | None = None, older: int = 0) -> Repor
         'Sessions without saved audio files do not contribute.',
     ]
     sessions = select_sessions(
-        recording_sessions(recording_roots(home, limitations), limitations),
+        session_windows(recording_roots(home, limitations), limitations),
         gap_hours,
         older,
+        limitations=limitations,
     )
     if not sessions:
         return Report(
@@ -387,36 +452,49 @@ def collect(gap_hours: float, home: Path | None = None, older: int = 0) -> Repor
     free: int | None = None
     for path in (state / 'showco/monitoring').glob('*.jsonl'):
         try:
-            with path.open() as source:
-                for line in source:
-                    record = json.loads(line)
-                    # Include only aggregates wholly within the report window.
-                    if not (
-                        start
-                        <= timestamp(record['started_at'])
-                        <= timestamp(record['ended_at'])
-                        <= end
-                    ):
+            with path.open('rb') as source:
+                for number, line in enumerate(source, 1):
+                    try:
+                        record = MonitoringEntry.model_validate_json(line)
+                        if (
+                            not start
+                            <= timestamp(record.started_at)
+                            <= timestamp(record.ended_at)
+                            <= end
+                        ):
+                            continue
+                    except ValueError:
+                        limitations.append(
+                            f'Invalid monitoring record: {path}:{number}'
+                        )
                         continue
-                    if (value := record.get('cpu_peak_percent')) is not None:
-                        peak = max(peak or 0, float(value))
-                    if (value := record.get('disk_minimum_free_bytes')) is not None:
-                        free = min(free, int(value)) if free is not None else int(value)
-                    if record.get('disk_pause_occurred'):
+                    if record.cpu_peak_percent is not None:
+                        peak = max(peak or 0, record.cpu_peak_percent)
+                    if (minimum := record.disk_minimum_free_bytes) is not None:
+                        free = min(free, minimum) if free is not None else minimum
+                    if record.disk_pause_occurred:
                         issues['Recording paused because disk space was low'] += 1
-                    issues.update(
-                        safe_message(str(v)) for v in record.get('errors', {}).values()
-                    )
-        except (OSError, ValueError, KeyError, TypeError) as error:
+                    issues.update(safe_message(v) for v in record.errors.values())
+        except OSError as error:
             limitations.append(
                 f'Monitoring history incomplete: {safe_message(str(error))}'
             )
     incidents = state / 'showco/incidents.json'
     if incidents.exists():
         try:
-            for incident in json.loads(incidents.read_text()).get('incidents', []):
-                if start <= timestamp(incident['timestamp']) <= end:
+            history = json.loads(incidents.read_text())
+            if not isinstance(history, dict) or not isinstance(
+                history.get('incidents'), list
+            ):
+                raise ValueError('Expected an incident list')
+            for number, incident in enumerate(history['incidents'], 1):
+                try:
+                    when = timestamp(incident['timestamp'])
                     message = str(incident['message'])
+                except (KeyError, ValueError, TypeError):
+                    limitations.append(f'Invalid incident: {incidents} entry {number}')
+                    continue
+                if start <= when <= end:
                     if any(
                         w in message.lower()
                         for w in ('error', 'fail', 'offline', 'lost', 'disconnect')

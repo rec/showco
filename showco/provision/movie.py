@@ -74,24 +74,30 @@ def cached_movie(
     for path, value in zip(sources, identities, strict=True):
         digest.update(os.fsencode(path) + b'\0')
         digest.update(value)
-    output = cache / digest.hexdigest() / 'movie.mp4'
-    if output.is_file():
-        print('Reusing the rendered movie', flush=True)
-        return output
+    directory = cache / digest.hexdigest()
+    for candidate in directory.glob('*/movie.mp4'):
+        if (
+            len(candidate.parent.name) == 64
+            and candidate.is_file()
+            and candidate.stat().st_size
+            and file_hash(candidate).hex() == candidate.parent.name
+        ):
+            print('Reusing the rendered movie', flush=True)
+            return candidate
 
     print('Rendering the show movie', flush=True)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=output.parent) as directory:
-        temporary = Path(directory) / output.name
+    directory.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=directory) as staging:
+        temporary = Path(staging) / 'movie.mp4'
         render_and_validate(recipe, inputs, title, renderer, temporary, offline=offline)
         if [file_hash(p) for p in sources] != identities:
             raise ValueError('Movie inputs or renderer changed during the render')
-        try:
-            output.hardlink_to(temporary)
-        except FileExistsError:
-            # Another process published the same validated recipe first.
-            if not output.is_file():
-                raise
+        if not temporary.stat().st_size:
+            raise ValueError('Renderer produced an empty movie')
+        # Concurrent renders with different bytes cannot overwrite one another.
+        output = directory / file_hash(temporary).hex() / temporary.name
+        output.parent.mkdir(exist_ok=True)
+        temporary.replace(output)
     return output
 
 
