@@ -197,6 +197,7 @@ class MusicPlayer:
         self.stream_factory = stream_factory
         self.process_factory = process_factory
         self.lock = threading.Lock()
+        self.lifecycle = threading.Lock()
         self.stop_requested = threading.Event()
         self.thread: threading.Thread | None = None
         self.cleanup_thread: threading.Thread | None = None
@@ -212,13 +213,21 @@ class MusicPlayer:
         return self.status_value
 
     def start(self, paths: list[Path], fade_seconds: float) -> None:
+        with self.lifecycle:
+            self._start(paths, fade_seconds)
+
+    def stop(self, fade_seconds: float) -> None:
+        with self.lifecycle:
+            self._stop(fade_seconds)
+
+    def _start(self, paths: list[Path], fade_seconds: float) -> None:
         playlists = audio_files(paths)
         if not any(s.files for s in playlists):
             raise ValueError('No audio files in the configured audio paths')
         device, _ = find_audio_device(
             self.query_devices(), self.audio_device_names, max(self.source_channels)
         )
-        self.stop(0)
+        self._stop(0)
         stream = self.stream_factory(
             device=device,
             samplerate=SAMPLE_RATE,
@@ -230,7 +239,7 @@ class MusicPlayer:
         try:
             stream.start()
         except sounddevice.PortAudioError:
-            self.stop(0)
+            self._stop(0)
             raise
         with self.lock:
             self.stream = stream
@@ -254,11 +263,11 @@ class MusicPlayer:
             else:
                 startup_error = None
         if startup_error is not None:
-            self.stop(0)
+            self._stop(0)
             raise OSError('Could not start music playback') from startup_error
         self.fade_to(1.0, fade_seconds)
 
-    def stop(self, fade_seconds: float) -> None:
+    def _stop(self, fade_seconds: float) -> None:
         if self.thread is None and self.stream is None:
             return
         self.fade_to(0.0, fade_seconds)
@@ -268,7 +277,12 @@ class MusicPlayer:
                 self.process.terminate()
             thread = self.thread
         if thread is not None:
-            thread.join(timeout=5)
+            thread.join(timeout=0.5)
+            if thread.is_alive():
+                with self.lock:
+                    if self.process is not None and self.process.poll() is None:
+                        self.process.kill()
+                thread.join(timeout=4.5)
         if thread is not None and thread.is_alive():
             with self.lock:
                 self.status_value = self.status_value.model_copy(
@@ -321,7 +335,7 @@ class MusicPlayer:
                 time.sleep(seconds / steps)
 
     def _play(self, playlists: list[Files]) -> None:
-        playable = [p for s in playlists for p in s.files]
+        playable = {p for s in playlists for p in s.files}
         while not self.stop_requested.is_set():
             playlist = [p for s in playlists for p in ordered_tracks(s)]
             for track in playlist:
@@ -336,7 +350,7 @@ class MusicPlayer:
                     sounddevice.PortAudioError,
                     subprocess.TimeoutExpired,
                 ) as error:
-                    playable = [p for p in playable if p != track]
+                    playable.discard(track)
                     with self.lock:
                         self.status_value = self.status_value.model_copy(
                             update={
@@ -377,6 +391,8 @@ class MusicPlayer:
                 data = process.stdout.read(BLOCK_FRAMES * 2 * 4)
                 if not data:
                     break
+                if len(data) % 8:
+                    raise OSError('ffmpeg returned an incomplete stereo frame')
                 played = True
                 samples = np.frombuffer(data, dtype=np.float32).reshape(-1, 2)
                 output = np.zeros((samples.shape[0], X18_CHANNELS), dtype=np.float32)

@@ -114,23 +114,26 @@ def test_audio_failure_reaps_the_capture_process(failure: str) -> None:
     recorder.poll.return_value = None
     recorder.communicate.return_value = ('', '')
     timeout = cable_test.subprocess.TimeoutExpired('audio', 8)
-    playback = mock.Mock(return_value=mock.Mock(returncode=0))
+    playback = mock.Mock(returncode=0)
+    playback.communicate.return_value = ('', '')
+    children = [recorder, playback]
     if failure == 'startup':
-        playback.side_effect = FileNotFoundError('aplay missing')
+        children[1] = FileNotFoundError('aplay missing')
     elif failure == 'playback_timeout':
-        playback.side_effect = timeout
+        playback.communicate.side_effect = [timeout, ('', '')]
+        playback.poll.return_value = None
     else:
         recorder.communicate.side_effect = [timeout, ('', '')]
     with (
-        mock.patch.object(cable_test.subprocess, 'Popen', return_value=recorder),
-        mock.patch.object(cable_test.subprocess, 'run', playback),
+        mock.patch.object(cable_test.subprocess, 'Popen', side_effect=children),
         pytest.raises((FileNotFoundError, TimeoutError)),
     ):
         with cable_test.audio_round_trip('hw:2,0', 1, 48000, np.zeros(48000)):
             pass
     recorder.kill.assert_called_once_with()
     assert recorder.communicate.call_args.kwargs['timeout'] == 5
-    assert playback.call_args.kwargs['timeout'] == 6
+    if failure == 'playback_timeout':
+        playback.kill.assert_called_once_with()
 
 
 def test_long_cable_test_rejects_insufficient_temporary_space() -> None:
@@ -158,13 +161,15 @@ def test_audio_round_trip_decodes_one_second_without_loading_all_channels(
     recorder.communicate.return_value = ('', '')
 
     def start_recording(command: list[str], **kwargs: object) -> mock.Mock:
+        if command[0] == 'aplay':
+            return playback(command)
         Path(command[-1]).write_bytes(cable_test.encode_s24le(samples))
         return recorder
 
     playback = mock.Mock(return_value=mock.Mock(returncode=0, stderr=''))
+    playback.return_value.communicate.return_value = ('', '')
     with (
         mock.patch.object(cable_test.subprocess, 'Popen', side_effect=start_recording),
-        mock.patch.object(cable_test.subprocess, 'run', playback),
         cable_test.audio_round_trip('hw:2,0', 1, 48_000, tone) as recorded,
     ):
         assert isinstance(recorded, np.memmap)

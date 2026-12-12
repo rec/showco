@@ -5,8 +5,10 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
+from functools import partial
 from math import ceil, isfinite, pi
 from pathlib import Path
 from tempfile import TemporaryDirectory, gettempdir
@@ -278,7 +280,10 @@ class CableTester:
         self.mixer = mixer
         self.osc_factory = osc_factory
         self.query_devices = query_devices or audio_devices
-        self.round_trip = round_trip or audio_round_trip
+        self.cancelled = threading.Event()
+        self.round_trip = round_trip or partial(
+            audio_round_trip, cancelled=self.cancelled
+        )
 
     def run(
         self,
@@ -292,6 +297,8 @@ class CableTester:
         validate_duration(duration_seconds)
         if self.mixer.osc is None:
             raise ValueError('X18 OSC control is not configured')
+        if self.cancelled.is_set():
+            raise InterruptedError('Cable test canceled by Main')
         resume = self.recs.pause_recording()
         if isinstance(resume, models.ActionResult):
             require_action(resume, 'pause recording')
@@ -348,11 +355,15 @@ class CableTester:
         results = []
         with self.osc_factory(self.mixer.osc.host, self.mixer.osc.port) as osc:
             with X18TestRouting(osc, source_channel, channels, sends) as routing:
+                if self.cancelled.is_set():
+                    raise InterruptedError('Cable test canceled by Main')
                 routing.enable_sends()
                 with self.round_trip(
                     device, source_channel, sample_rate, tone
                 ) as recorded:
                     for channel in channels:
+                        if self.cancelled.is_set():
+                            raise InterruptedError('Cable test canceled by Main')
                         result = analyze(
                             channel, tone, recorded[:, channel - 1], sample_rate
                         )
@@ -485,6 +496,8 @@ def audio_round_trip(
     source_channel: int,
     sample_rate: int,
     tone: np.ndarray,
+    *,
+    cancelled: threading.Event | None = None,
 ) -> Generator[np.ndarray]:
     required = tone.size * X18_CHANNELS * 10 + TEMPORARY_STORAGE_RESERVE_BYTES
     temporary_root = Path(gettempdir())
@@ -500,6 +513,8 @@ def audio_round_trip(
         recorded_path = path / 'recorded.raw'
         with output_path.open('wb') as output:
             for start in range(0, tone.size, AUDIO_BLOCK_FRAMES):
+                if cancelled is not None and cancelled.is_set():
+                    raise InterruptedError('Cable test canceled by Main')
                 block = tone[start : start + AUDIO_BLOCK_FRAMES]
                 samples = np.zeros((block.size, X18_CHANNELS), dtype=np.int32)
                 samples[:, source_channel - 1] = np.rint(
@@ -526,8 +541,9 @@ def audio_round_trip(
             stderr=subprocess.PIPE,
             text=True,
         )
+        playback = None
         try:
-            playback = subprocess.run(
+            playback = subprocess.Popen(
                 [
                     'aplay',
                     '-D',
@@ -542,27 +558,27 @@ def audio_round_trip(
                     str(sample_rate),
                     str(output_path),
                 ],
-                capture_output=True,
+                stderr=subprocess.PIPE,
                 text=True,
-                timeout=tone.size / sample_rate + 5,
             )
-            _, recording_error = recorder.communicate(
-                timeout=tone.size / sample_rate + 5
-            )
+            deadline = monotonic() + tone.size / sample_rate + 5
+            playback_error = _audio_result(playback, deadline, cancelled)
+            recording_error = _audio_result(recorder, deadline, cancelled)
         except subprocess.TimeoutExpired as error:
             raise TimeoutError('X18 audio playback or recording timed out') from error
         finally:
             original_error = sys.exception()
-            try:
-                if recorder.poll() is None:
-                    recorder.kill()
-                    recorder.communicate(timeout=5)
-            except (OSError, subprocess.TimeoutExpired) as error:
-                if original_error is None:
-                    raise
-                print(f'X18 recorder cleanup failed: {error}', file=sys.stderr)
+            for process in (playback, recorder):
+                try:
+                    if process is not None and process.poll() is None:
+                        process.kill()
+                        process.communicate(timeout=5)
+                except (OSError, subprocess.TimeoutExpired) as error:
+                    if original_error is None:
+                        raise
+                    print(f'X18 audio cleanup failed: {error}', file=sys.stderr)
         if playback.returncode:
-            raise ValueError(f'X18 playback failed: {playback.stderr.strip()}')
+            raise ValueError(f'X18 playback failed: {playback_error.strip()}')
         if recorder.returncode:
             raise ValueError(f'X18 recording failed: {recording_error.strip()}')
         expected_bytes = tone.size * X18_CHANNELS * 3
@@ -576,10 +592,29 @@ def audio_round_trip(
         )
         with recorded_path.open('rb') as recording:
             for start in range(0, tone.size, AUDIO_BLOCK_FRAMES):
+                if cancelled is not None and cancelled.is_set():
+                    raise InterruptedError('Cable test canceled by Main')
                 count = min(AUDIO_BLOCK_FRAMES, tone.size - start)
                 data = recording.read(count * X18_CHANNELS * 3)
                 decoded[start : start + count] = decode_s24le(data)
         yield decoded
+
+
+def _audio_result(
+    process: subprocess.Popen[str], deadline: float, cancelled: threading.Event | None
+) -> str:
+    while True:
+        if cancelled is not None and cancelled.is_set():
+            raise InterruptedError('Cable test canceled by Main')
+        remaining = max(0, deadline - monotonic())
+        try:
+            _, error = process.communicate(
+                timeout=min(remaining, 0.1) if cancelled is not None else remaining
+            )
+            return error
+        except subprocess.TimeoutExpired:
+            if cancelled is None or monotonic() >= deadline:
+                raise
 
 
 def encode_s24le(samples: np.ndarray) -> bytes:

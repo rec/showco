@@ -1968,3 +1968,47 @@ def test_closing_failure_remains_visible_after_interrupted_resume(
             )
         finally:
             value.close()
+
+
+@pytest.mark.parametrize('stalled', [False, True])
+def test_music_handles_truncated_or_stalled_decoder(
+    tmp_path: Path, stalled: bool
+) -> None:
+    track = tmp_path / 'test.flac'
+    track.touch()
+    child = mock.Mock()
+    reading = threading.Event()
+    killed = threading.Event()
+
+    def read(size: int) -> bytes:
+        reading.set()
+        if stalled:
+            assert killed.wait(3)
+            return b''
+        return b'partial'
+
+    child.stdout.read.side_effect = read
+    child.kill.side_effect = killed.set
+    child.poll.return_value = None
+    child.wait.return_value = 0
+    output = mock.Mock()
+    player = x18_music.MusicPlayer(
+        [17, 18],
+        ['X18'],
+        query_devices=lambda: [],
+        stream_factory=lambda **kwargs: output,
+        process_factory=mock.Mock(return_value=child),
+    )
+    with mock.patch('showco.x18.music.find_audio_device', return_value=(0, 'X18')):
+        player.start([track], 0)
+    assert reading.wait(1)
+    if not stalled:
+        assert player.thread is not None
+        player.thread.join(1)
+        assert player.status().state == 'failed'
+        assert 'incomplete stereo frame' in (player.status().error or '')
+    player.stop(0)
+    assert killed.is_set() == stalled
+    child.wait.assert_called_once()
+    output.write.assert_not_called()
+    output.close.assert_called_once()

@@ -374,8 +374,7 @@ class ShowcoServer(ThreadingHTTPServer):
             self.connection_slots.release()
 
     def server_close(self) -> None:
-        self.app.twitch.cancel()
-        self.app.show_stream_wakeup.set()
+        self.app.show.suspend()
         try:
             if self.performance is not None:
                 self.performance.close()

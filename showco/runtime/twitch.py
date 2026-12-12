@@ -20,14 +20,14 @@ from streamo.recs_input import RecsConnection
 
 from . import models
 
-RETRY_DELAY_SECONDS = 5
-MAX_RETRY_DELAY_SECONDS = 15
+MAINTENANCE_RETRY_SECONDS = 5
+MAX_MAINTENANCE_RETRY_SECONDS = 15
 CLOCK_SYNC_MAX_AGE_SECONDS = 3600
 CLOCK_SYNC_MARKER = Path('/run/systemd/timesync/synchronized')
 LAUNCH_WINDOW_SECONDS = 90
 
 
-class BroadcastRun(BaseModel, frozen=True):
+class PublisherGrant(BaseModel, frozen=True):
     attempts: int = Field(default=0, ge=0)
     retry_after: float = Field(ge=0, allow_inf_nan=False)
     failure: str = ''
@@ -42,7 +42,7 @@ class BroadcastRun(BaseModel, frozen=True):
 class TwitchRecovery:
     def __init__(self, path: Path | None = None) -> None:
         self.path = path
-        self.run: BroadcastRun | None = None
+        self.run: PublisherGrant | None = None
         self.error = ''
         self.lock = threading.Lock()
         self.stop_lock = threading.Lock()
@@ -51,7 +51,7 @@ class TwitchRecovery:
 
     def authorize(
         self,
-        run: BroadcastRun,
+        run: PublisherGrant,
         generation: int,
         config_sha256: str | None,
         *,
@@ -97,21 +97,23 @@ class TwitchRecovery:
                     self.permit_file.close()
                     self.permit_file = None
 
-    def schedule_retry(self, run: BroadcastRun, now: float) -> BroadcastRun | None:
+    def schedule_retry(self, run: PublisherGrant, now: float) -> PublisherGrant | None:
         with self.lock:
             if self.run is not run:
                 return None
             attempts = run.attempts + 1
-            delay = min(attempts * RETRY_DELAY_SECONDS, MAX_RETRY_DELAY_SECONDS)
+            delay = min(
+                attempts * MAINTENANCE_RETRY_SECONDS, MAX_MAINTENANCE_RETRY_SECONDS
+            )
             self.run = run.model_copy(
                 update={'attempts': attempts, 'retry_after': now + delay}
             )
             return self.run
 
-    def reset_backoff(self, run: BroadcastRun) -> None:
+    def reset_backoff(self, run: PublisherGrant) -> None:
         with self.lock:
             if self.run is run and (run.attempts or run.failure):
-                self.run = BroadcastRun(retry_after=0)
+                self.run = PublisherGrant(retry_after=0)
 
     def cancel(self, *, generation: int | None = None) -> None:
         with self.lock:
