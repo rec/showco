@@ -34,10 +34,27 @@ def plan_releases(
     run_command: update.RunCommand,
     *,
     update_only: bool = False,
+    synchronize: bool = False,
 ) -> list[ReleasePlan]:
     plans: dict[str, ReleasePlan] = {}
     providers = {}
     source_notes: dict[str, list[str]] = {}
+    checkout_errors: dict[str, str] = {}
+
+    if synchronize:
+        for name in selected:
+            program = update.Program(name=name, directory=root / name, service_names=[])
+            try:
+                head = git(program, ['rev-parse', 'HEAD'], run_command)
+                dependency_update.require_clean_main(
+                    program,
+                    head,
+                    run_command,
+                    release=not update_only,
+                    fast_forward=True,
+                )
+            except (OSError, ValueError) as error:
+                checkout_errors[name] = str(error)
 
     def extra(directory: Path) -> list[str]:
         names = dependency_pins.providers(directory, SUSPECTS)
@@ -56,7 +73,9 @@ def plan_releases(
         if not separator:
             raise ValueError(f'{program.name}: could not read the latest commit')
         release_commit = subject == f'Release v{version}'
-        review = []
+        review = (
+            [checkout_errors[program.name]] if program.name in checkout_errors else []
+        )
         if 'rc' in version:
             review.append(
                 f'release candidate {version} needs an explicit version decision'

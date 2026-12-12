@@ -293,7 +293,11 @@ def prepare_releases(options: provision.DeployOptions, selected: list[str]) -> i
             )
             return 0
         plans = releases.plan_releases(
-            selected, root, run_command, update_only=options.update_only
+            selected,
+            root,
+            run_command,
+            update_only=options.update_only,
+            synchronize=options.suspects,
         )
         return int(
             not releases.execute(

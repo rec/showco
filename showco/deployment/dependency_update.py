@@ -67,6 +67,7 @@ def require_clean_main(
     *,
     release: bool,
     offline: bool = False,
+    fast_forward: bool = False,
 ) -> None:
     if git(program, ['branch', '--show-current'], run_command) != 'main':
         raise ValueError('expected a main checkout')
@@ -79,19 +80,36 @@ def require_clean_main(
     status = ['--no-optional-locks', 'status', '--porcelain']
     if not release:
         status.append('--untracked-files=no')
-    if git(program, status, run_command):
+    if changes := git(program, status, run_command):
         raise ValueError(
             'requires a clean working tree'
             + (' including untracked files' if release else '')
+            + f'\n{changes}'
         )
     if not offline:
         git(program, ['fetch', 'origin', 'main'], run_command)
     ref = 'origin/main' if offline else 'FETCH_HEAD'
-    if git(program, ['rev-parse', 'HEAD', ref], run_command).splitlines() != [
-        head,
-        head,
-    ]:
-        raise ValueError('checkout must match origin/main before updating')
+    current, remote = git(program, ['rev-parse', 'HEAD', ref], run_command).splitlines()
+    if current != head:
+        raise ValueError('checkout changed during dependency update')
+    if current == remote:
+        return
+    ahead, behind = map(
+        int,
+        git(
+            program,
+            ['rev-list', '--left-right', '--count', f'{head}...{remote}'],
+            run_command,
+        ).split(),
+    )
+    if not ahead and fast_forward and not offline:
+        git(
+            program,
+            ['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', remote],
+            run_command,
+        )
+        return
+    raise ValueError(f'checkout is {ahead} ahead, {behind} behind origin/main')
 
 
 def resolve(

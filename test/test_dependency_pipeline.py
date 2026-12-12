@@ -176,6 +176,43 @@ def test_update_only_tests_and_pushes_just_dependency_files(tmp_path: Path) -> N
     assert git(consumer, 'rev-list', '--count', 'HEAD') == '2'
 
 
+@pytest.mark.parametrize('local_commit', [False, True])
+def test_synchronize_before_planning(tmp_path: Path, local_commit: bool) -> None:
+    directory = repository(tmp_path, 'ufor')
+    upstream = tmp_path / 'upstream'
+    git(tmp_path, 'clone', str(tmp_path / 'ufor.git'), str(upstream))
+    manifest = upstream / 'pyproject.toml'
+    manifest.write_text(manifest.read_text().replace('1.2.3', '1.2.4'))
+    git(
+        upstream,
+        '-c',
+        'user.name=Local test',
+        '-c',
+        'user.email=test@example.org',
+        'commit',
+        '-am',
+        'Release v1.2.4',
+    )
+    git(upstream, 'push', 'origin', 'main')
+    if local_commit:
+        git(directory, 'commit', '--allow-empty', '-m', 'Unpublished work')
+    head = git(directory, 'rev-parse', 'HEAD')
+    pipeline = Pipeline(tmp_path)
+
+    [plan] = releases.plan_releases(
+        ['ufor'], tmp_path, pipeline.command, synchronize=True
+    )
+
+    if local_commit:
+        assert plan.review == ['checkout is 1 ahead, 1 behind origin/main']
+        assert plan.head == git(directory, 'rev-parse', 'HEAD') == head
+    else:
+        assert plan.review == []
+        assert plan.head == git(upstream, 'rev-parse', 'HEAD')
+        assert plan.version == '1.2.4'
+        assert plan.release_commit
+
+
 @pytest.mark.parametrize('failure', ['tests', 'pypi', 'dirty', 'ahead', 'release'])
 def test_failure_leaves_consumer_alone_and_continues_elsewhere(
     tmp_path: Path, failure: str

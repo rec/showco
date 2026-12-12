@@ -51,9 +51,11 @@ showco prepare-card            # prepare and eject an Imager-written SD card
 ### Updating and releasing the suspects
 
 Start in the showCo development checkout, with the other projects beside
-it. Use a clean `main` branch at the same commit as `origin/main` in each
-project. Finish or set aside local work first. Releases also require a
-clean list of untracked files.
+it. Use a clean `main` branch in each project. With `--suspects`, updates
+and releases fetch and fast-forward checkouts that are only behind
+`origin/main` before reading the release plan. If a checkout has local
+commits or tracked edits, finish or set aside that work first. Releases
+also require a clean list of untracked files.
 
 | Command | What it does |
 |---|---|
