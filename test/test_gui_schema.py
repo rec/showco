@@ -61,7 +61,7 @@ def test_show_page_has_destination_faults_toggle_and_teardown(
 
     html = views.configured_page(page, status)
 
-    assert document.default_page == 'show'
+    assert document.default_page == 'main'
     assert [element.name for element in page.sections[1].elements] == [
         'twitch-toggle',
         'twitch-readiness',
@@ -232,6 +232,19 @@ def test_actions_page_shows_shutdown_impact_and_defaults_to_cancel() -> None:
     assert 'streamO broadcast: live' in html
     assert 'recording and streaming will be interrupted' in html
     assert html.index('value="cancel"') < html.index('value="shutdown"')
+
+
+def test_gui_reserves_operator_routes_and_prefers_exact_page_names() -> None:
+    source = gui_schema.DEFAULT_GUI_PATH.read_text()
+    document = gui_schema.parse_gui(
+        source.replace('name = "show"', 'name = "show"\ntitle = "Channels"', 1), 'test'
+    )
+    assert document.page('channels').name == 'channels'
+    for route in ('main', 'people'):
+        with pytest.raises(ValueError, match='reserved'):
+            gui_schema.parse_gui(
+                source.replace('name = "show"', f'name = "{route}"', 1), 'test'
+            )
 
 
 def test_gui_rejects_duplicate_page_name(tmp_path: Path) -> None:

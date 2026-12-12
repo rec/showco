@@ -401,7 +401,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def cable_tester_from_specs(recs: RecsClient, specs: list[MixerSpec]) -> CableTester:
-    mixer = next((m for m in specs if m.name == 'X18'), None)
+    mixer = next((m for m in specs if m.is_x18), None)
     if mixer is None:
         raise ValueError('X18 mixer is not configured')
     return CableTester(recs, mixer)

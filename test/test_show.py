@@ -6,6 +6,7 @@ import pytest
 
 from showco.runtime import models, rehearsal, show
 from showco.runtime.app import ShowcoApp
+from showco.runtime.music import ShutdownResult
 
 START = {'action': 'show-start'}
 STOP = {'action': 'show-stop'}
@@ -60,6 +61,39 @@ def test_stream_only_stop_allows_republishing_with_one_marker_pair() -> None:
             ]
 
 
+def test_main_waits_for_a_canceled_maintenance_launch_before_restarting() -> None:
+    stream = rehearsal.RehearsalStreamoClient()
+    stream.stopped = True
+    app = application(stream)
+    entered, release, restarted = Event(), Event(), Event()
+
+    def launch() -> models.ActionResult:
+        if not entered.is_set():
+            entered.set()
+            assert release.wait(3)
+        else:
+            restarted.set()
+        return stream.restart()
+
+    with (
+        ThreadPoolExecutor(1) as pool,
+        mock.patch.object(app, 'streamo_restart', side_effect=launch) as start,
+    ):
+        old = pool.submit(app.run_action, {'action': 'streamo-start'})
+        try:
+            assert entered.wait(1)
+            assert app.run_action(STOP).ok
+            assert app.run_action(START).ok
+            release.set()
+            assert not old.result(2).ok
+            assert restarted.wait(2)
+            assert app.run_action(START).message == 'Show already started'
+            assert start.call_count == 2
+        finally:
+            release.set()
+            app.run_action(STOP)
+
+
 def test_worker_failures_leave_start_available() -> None:
     stream = rehearsal.RehearsalStreamoClient()
     app = application(stream)
@@ -80,7 +114,7 @@ def test_shutdown_supersedes_stop_during_end_marker() -> None:
     stream = rehearsal.RehearsalStreamoClient()
     music = mock.Mock()
     music.status.return_value = models.MusicStatus(mode='record')
-    music.stop.return_value = show.music.ShutdownResult(ok=False, message='rejected')
+    music.stop.return_value = ShutdownResult(ok=False, message='rejected')
     app = application(stream, music=music)
     entered, release, cancelled = Event(), Event(), Event()
     assert app.run_action(START).ok
@@ -135,6 +169,13 @@ def test_stop_cancels_preparation_before_any_marker_or_launch() -> None:
         recorder.assert_not_called()
 
 
+def test_cable_test_refuses_an_independently_started_stream() -> None:
+    tester = mock.Mock()
+    app = application(rehearsal.RehearsalStreamoClient(), tester=tester)
+    assert not app.run_action(CABLE).ok
+    tester.run.assert_not_called()
+
+
 @pytest.mark.parametrize('action', [START, SHUTDOWN])
 def test_main_waits_for_cable_restoration_before_changing_outputs(
     action: dict[str, str],
@@ -154,6 +195,7 @@ def test_main_waits_for_cable_restoration_before_changing_outputs(
     app = application(stream, tester=tester)
     assert app.run_action(CABLE).ok
     assert entered.wait(1)
+    assert 'cable test' in app.run_action({'action': 'streamo-start'}).message
     assert app.run_action(action).ok
     assert restored.is_set()
     try:
@@ -163,8 +205,10 @@ def test_main_waits_for_cable_restoration_before_changing_outputs(
         app.run_action(STOP)
 
 
+@pytest.mark.parametrize('stop_after', [1, 2, 3, 4, 5])
 def test_reconnect_deadlines_and_unknown_delivery(
     monkeypatch: pytest.MonkeyPatch,
+    stop_after: int,
 ) -> None:
     stream = rehearsal.RehearsalStreamoClient()
     live = stream.status()
@@ -181,14 +225,13 @@ def test_reconnect_deadlines_and_unknown_delivery(
 
     def restart() -> models.ActionResult:
         attempts.append(timer.monotonic())
-        if len(attempts) == 5:
-            done.set()
         return OK
 
     def wait(seconds: float) -> None:
         timer.monotonic.return_value += seconds
-        if done.is_set():
-            app.show.suspend()
+        if len(attempts) == stop_after:
+            assert app.run_action(STOP).ok
+            done.set()
 
     def status() -> models.StreamoStatus:
         if not timer.monotonic():
@@ -208,4 +251,4 @@ def test_reconnect_deadlines_and_unknown_delivery(
                 assert done.wait(2)
             finally:
                 app.show.suspend()
-    assert attempts == pytest.approx([0.3, 0.5, 1.5, 3.5, 5.5])
+    assert attempts == pytest.approx([0.3, 0.5, 1.5, 3.5, 5.5][:stop_after])

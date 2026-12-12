@@ -451,7 +451,7 @@ def page(
 ) -> str:
     document = gui_schema.current_gui()
     page_spec = document.page(page_id)
-    navigation = ''.join(
+    navigation = '<a href="/main">Main</a><a href="/people">People</a>' + ''.join(
         f'<a href="/{item.name}">{html.escape(item.title)}</a>'
         for item in document.pages
     )
@@ -472,8 +472,8 @@ def page(
         <button name="action" value="performance-unlock">
           Unlock protected actions</button>
       </form>
-      <p>Protects web configuration, calibration, tests, session replacement,
-         and shutdown. Separate CLI and deployment commands are not locked.</p>
+      <p>Protects maintenance controls. Main, People and command-line
+         operations remain available.</p>
       <p id="lock-result" role="status"></p>
     </section>"""
     monitoring = html.escape(monitoring_error or '')

@@ -395,6 +395,22 @@ def test_people_uses_detected_tracks_and_can_repair_a_mismatched_mixer() -> None
         )
 
 
+def test_profile_survives_failed_first_assignment() -> None:
+    recs = rehearsal.RehearsalRecsClient()
+    editor = people.People(recs, DeviceInventory([], None))
+    failed = models.ActionResult(ok=False, message='Track changed')
+    with mock.patch.object(recs, 'assign_musician', return_value=failed):
+        result = editor.act(
+            {'action': 'people-assign', 'source': 'X18', 'channels': '1', 'name': 'A'}
+        )
+    assert (
+        not result.ok
+        and 'Created A' in result.message
+        and 'Track changed' in result.message
+    )
+    assert 'A' in recs.musicians()
+
+
 def test_lost_stereo_reply_and_failed_label_do_not_undo_saved_changes() -> None:
     recs = rehearsal.RehearsalRecsClient()
     osc = rehearsal.RehearsalMixerOsc()
@@ -410,6 +426,24 @@ def test_lost_stereo_reply_and_failed_label_do_not_undo_saved_changes() -> None:
             {'action': 'people-stereo', 'source': 'X18', 'channels': '1', 'on': 'true'}
         ).ok
     assert osc.query('/config/chlink/1-2') == 1
+    osc.set('/config/chlink/1-2', 0)
+    assert editor.status().devices[0].tracks[0].link_mismatch
+    write = osc.set
+
+    def lost_confirmation(path: str, value: int) -> None:
+        write(path, value)
+        raise TimeoutError('no confirmation')
+
+    with mock.patch.object(osc, 'set', side_effect=lost_confirmation):
+        assert editor.act(
+            {
+                'action': 'people-stereo',
+                'source': 'X18',
+                'channels': '1,2',
+                'on': 'true',
+            }
+        ).ok
+    assert not editor.status().devices[0].tracks[0].link_mismatch
     assert editor.act(
         {'action': 'people-assign', 'source': 'X18', 'channels': '1,2', 'name': 'A'}
     ).ok

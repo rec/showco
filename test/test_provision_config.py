@@ -94,7 +94,7 @@ class ProvisionConfigTests(unittest.TestCase):
             make_config(values(mixers=[{'name': 'X18', 'port': 10024}]))
 
     def test_mixer_endpoint_requires_a_host(self) -> None:
-        with self.assertRaisesRegex(SystemExit, 'must not be empty'):
+        with self.assertRaisesRegex(SystemExit, r'mixers\.0\.probe\.host'):
             make_config(
                 values(
                     mixers=[
@@ -105,6 +105,23 @@ class ProvisionConfigTests(unittest.TestCase):
                     ]
                 )
             )
+
+    def test_renamed_x18_keeps_its_wired_address(self) -> None:
+        config = make_config(
+            values(
+                mixers=[
+                    {
+                        'name': 'Stage',
+                        'audio_device_names': ['X18'],
+                        'ip_address': 18,
+                        'port': 10024,
+                    }
+                ]
+            )
+        )
+        self.assertEqual(
+            config.networks['internal']['wired']['x18'].ip_address, '10.0.0.18'
+        )
 
     def test_unwired_x18_omits_x18_host(self) -> None:
         config = make_config(

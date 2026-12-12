@@ -16,49 +16,17 @@ MIXER_TIMEOUT_SECONDS = 0.5
 MIXER_PROBE_INTERVAL_SECONDS = 5.0
 
 
-class MixerProbeSpec(BaseModel):
-    host: str
-    port: int
+class MixerProbeSpec(BaseModel, frozen=True):
+    host: str = Field(min_length=1)
+    port: int = Field(gt=0, le=65535)
     protocol: Literal['tcp', 'udp'] = 'tcp'
 
-    model_config = ConfigDict(frozen=True)
 
-    @field_validator('host')
-    @classmethod
-    def validate_host(cls, value: str) -> str:
-        if not value:
-            raise ValueError('must not be empty')
-        return value
-
-    @field_validator('port')
-    @classmethod
-    def validate_port(cls, value: int) -> int:
-        if not 0 < value <= 65_535:
-            raise ValueError('must be between 1 and 65535')
-        return value
-
-
-class MixerOscSpec(BaseModel):
-    host: str
-    port: int
+class MixerOscSpec(BaseModel, frozen=True):
+    host: str = Field(min_length=1)
+    port: int = Field(gt=0, le=65535)
     subscription_path: str
-    resubscribe_period: float
-
-    model_config = ConfigDict(frozen=True)
-
-    @field_validator('host')
-    @classmethod
-    def validate_host(cls, value: str) -> str:
-        if not value:
-            raise ValueError('must not be empty')
-        return value
-
-    @field_validator('port')
-    @classmethod
-    def validate_port(cls, value: int) -> int:
-        if not 0 < value <= 65_535:
-            raise ValueError('must be between 1 and 65535')
-        return value
+    resubscribe_period: float = Field(gt=0, allow_inf_nan=False)
 
     @field_validator('subscription_path')
     @classmethod
@@ -67,19 +35,16 @@ class MixerOscSpec(BaseModel):
             raise ValueError('must start with /')
         return value
 
-    @field_validator('resubscribe_period')
-    @classmethod
-    def validate_period(cls, value: float) -> float:
-        if value <= 0:
-            raise ValueError('must be positive')
-        return value
-
 
 class MixerSpec(AudioMidiDeviceSpec, frozen=True):
     ip_address: str = ''
     port: int | None = None
     probe: MixerProbeSpec | None = None
     osc: MixerOscSpec | None = None
+
+    @property
+    def is_x18(self) -> bool:
+        return 'X18' in (self.audio_device_names or [self.name])
 
 
 class MixerSpecs(BaseModel):

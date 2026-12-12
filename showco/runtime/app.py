@@ -124,6 +124,7 @@ class ShowcoApp:
         self.status_storage_lock = threading.Lock()
         self.status_storage_started: float | None = None
         self.soundcheck_lock = threading.Lock()
+        self.soundcheck_ready = threading.Event()
         self.soundcheck_dirty = threading.Event()
         self.soundcheck_error: str | None = None
         self.reported_monitoring_error: str | None = None
@@ -312,6 +313,7 @@ class ShowcoApp:
                 else:
                     self.soundcheck_error = None
                 finally:
+                    self.soundcheck_ready.set()
                     self.soundcheck_lock.release()
         finally:
             self.status_storage_started = None
@@ -477,6 +479,10 @@ class ShowcoApp:
         validate_channels(channels)
         validate_sends(sends)
         validate_duration(duration)
+        if self.streamo is not None and not self.streamo.status().toggle_starts_stream:
+            return models.ActionResult(
+                ok=False, message='Confirm Twitch is stopped before testing cables'
+            )
         with self.show.intent, self.cable_test_lock:
             if self.cable_test_value.state == 'running':
                 return models.ActionResult(
@@ -485,6 +491,7 @@ class ShowcoApp:
             if (
                 self.show.show_open
                 or self.show.publish_requested
+                or self.twitch.run is not None
                 or self.show.stopping
                 or not self.show.outputs.acquire(False)
             ):
@@ -663,11 +670,18 @@ class ShowcoApp:
         if action.startswith('recs-'):
             return recs_actions.run(self.recs, action, form)
         if action in {'streamo-start', 'streamo-restart'}:
-            if self.show.publish_requested or self.show.stopping:
+            if (
+                self.show.publish_requested
+                or self.show.stopping
+                or not self.show.publisher.acquire(False)
+            ):
                 return models.ActionResult(
                     ok=False, message='Main controls this stream'
                 )
-            return self._twitch_action(action, generation)
+            try:
+                return self._twitch_action(action, generation)
+            finally:
+                self.show.publisher.release()
         if action == 'lyte-test':
             return (
                 self.lyte.test()
@@ -677,6 +691,11 @@ class ShowcoApp:
         if action == 'cable-test':
             return self.start_cable_test(form)
         if action.startswith('music-'):
+            if self.music is not None:
+                if action == 'music-stop' and form.get('confirmation') == 'shutdown':
+                    return self.show.act('show-shutdown')
+                if action == 'music-teardown' and self.show.show_open:
+                    return self.show.act('show-stop')
             with self.show.outputs:
                 if self.show.stopping or generation != self.twitch.generation:
                     return models.ActionResult(
@@ -718,16 +737,16 @@ class ShowcoApp:
                     )
                 return self.music.finish_closing()
             case 'music-stop':
-                if form.get('confirmation') != 'shutdown':
-                    return models.ActionResult(ok=True, message='Pi shutdown canceled')
-                self.show.suspend()
-                return self.music.stop()
+                return models.ActionResult(ok=True, message='Pi shutdown canceled')
         return models.ActionResult(ok=False, message=f'unknown music action {action}')
 
     def workflow_status(
         self, show: models.ShowStatus | None = None
     ) -> workflows.WorkflowStatus:
         show = show or self.status()
+        # A form with an empty scope goes stale as soon as the first save lands.
+        if not self.soundcheck_ready.wait(STATUS_WAIT_SECONDS):
+            raise TimeoutError('Waiting for soundcheck evidence')
         return workflows.WorkflowStatus(
             show=show,
             setlist=self.setlist.state,
@@ -765,7 +784,7 @@ class ShowcoApp:
             if action == 'recovery-restart':
                 self.recs.snapshot_client.invalidate()
             return result
-        if not self.soundcheck_lock.acquire(blocking=False):
+        if not self.soundcheck_lock.acquire(timeout=STATUS_WAIT_SECONDS):
             raise TimeoutError('Soundcheck evidence is busy; retry shortly')
         try:
             if self.soundcheck_dirty.is_set():
@@ -962,7 +981,10 @@ class ShowcoApp:
             if self.twitch.run is not run:
                 return
             self.twitch_blockers = blockers
-            if blockers or not self.action_lock.acquire(False):
+            if blockers or not self.show.publisher.acquire(False):
+                return
+            if not self.action_lock.acquire(False):
+                self.show.publisher.release()
                 return
             try:
                 if self.twitch.run is not run or self.show.publish_requested:
@@ -984,6 +1006,7 @@ class ShowcoApp:
                 self._launch_twitch(generation)
             finally:
                 self.action_lock.release()
+                self.show.publisher.release()
         finally:
             self.twitch_probe_lock.release()
 
@@ -1006,7 +1029,7 @@ class ShowcoApp:
     def _invalidate_soundcheck(
         self, message: str = 'Service restart requested; repeat soundcheck'
     ) -> None:
-        if not self.soundcheck_lock.acquire(blocking=False):
+        if not self.soundcheck_lock.acquire(timeout=STATUS_WAIT_SECONDS):
             raise TimeoutError('Soundcheck evidence is busy; retry shortly')
         try:
             self.soundcheck.invalidate(message)
@@ -1069,6 +1092,8 @@ STREAMO_ACTIONS = {
 
 
 CABLE_TEST_CONFLICTING_ACTIONS = {
+    'streamo-start',
+    'streamo-restart',
     'people-assign',
     'people-mute',
     'people-profile',

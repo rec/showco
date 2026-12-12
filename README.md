@@ -10,34 +10,20 @@ showCo requires Python 3.13. The deployed system uses five sibling repositories:
 
 ## Web interface
 
-The target runs a standard-library `ThreadingHTTPServer`. Its pages are:
+Open the Pi's web address for **Main** (`/main`). Start or stop the show,
+check recording and Twitch status, watch input meters or shut down the Pi.
+**People** (`/people`) assigns musicians and instruments to tracks, edits
+profiles and controls supported mixer mutes and stereo links.
 
-- **Performance**: large runtime controls, pinned inputs, dimming, and fault visibility.
-- **Set list**: songs, notes, durations, and manual next-song markers on Performance.
-- **Soundcheck**: saved disk, input, sample-recording, playback, and optional output checks.
-- **Recovery**: diagnostics, confirmed service restarts, and separate recovery verification.
-- **Channels**: recording state, track names, stereo grouping, and live
-  waveforms reported by recs.
-- **Attributes**: mutable recs configuration.
-- **Musicians**: add and edit recs musician identities, aliases, public keys, and contacts.
-- **Actions**: recs, lyte, and optional streamO commands with recent results.
-- **Errors**: recs errors from the current showCo run.
+For setup and troubleshooting, open these paths directly on the same host.
 
-The root URL opens Main, with one row of vertical input peak meters per device.
-`GET /status` provides the current JSON
-status snapshot, and `GET /waveforms` provides the waveform event stream.
+- `/soundcheck`, `/playback` and `/performance` for recording checks and Performance Lock
+- `/show` for recording coverage and separate Twitch controls
+- `/setlist` and `/lighting` for manual cues
+- `/channels`, `/track-names`, `/musicians` and `/attributes` for recorder settings
+- `/actions`, `/errors` and `/recovery` for music, service controls and diagnostics
 
-Every page shows the persistent performance lock and active-fault banner. The target
-monitors services without an open browser and retains its latest 100 incident events.
-
-In `/status`, `recs.service.state` reports connectivity, `recs.snapshot_available`
-reports whether a snapshot has been received (including retained data), and
-`recs.paused` reports the recording switch. `recording_progress` separately
-reports whether recorded audio is advancing. There is no derived `recs.recording`
-boolean claiming that connectivity proves capture.
-
-OAuth exchange requires the full callback URL in `stream.callback_url`, with the
-state from the pending authorization. Raw authorization codes are not accepted.
+See the [show checklist](doc/README.md#before-the-performance) before going live.
 
 ## Commands
 
@@ -117,24 +103,3 @@ uv run ty check showco
 Automated tests do not establish that audio was recorded, a mixer is reachable,
 lighting frames were displayed, or the streaming service accepted an operation. Use the
 hardware acceptance tests before relying on a deployed system.
-
-Media deployment now inventories and stages all selected files as one verified
-package. Targets use content-versioned directories under
-`~/.local/share/showco/media/versions/`; transfer and target checksum verification
-finish before service configuration selects that version. A failed copy or
-verification leaves the previous package and configuration available. The
-existing `media/photos/NNN/incoming` directories remain the persistent upload
-inboxes, linked from each version, so supplied-media updates preserve audience
-photos and feed cursors. Old versions and failed staging directories are retained;
-this change does not automatically delete them. Local staging requires space for
-a complete media package, and selected files changing after preflight abort the
-transfer. These guarantees require the normal host-owned deployment directories.
-
-For a split provision, run `showco --no-media` first on a Pi with the required
-system packages already installed. This prepares the target software while
-services keep running. Then run `showco --media-only` with the same configuration
-to transfer media and apply the remaining provisioning steps, including service
-changes and any required reboot. The second pass needs SSH access to the Pi and
-works without internet access. If a movie needs rendering, the provisioning
-machine must have a cached render or the renderer's dependencies available offline.
-Pass explicit media selections to the second command.

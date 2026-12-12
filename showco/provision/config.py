@@ -257,7 +257,7 @@ def networks_value(
     internal = table_value(values, 'internal')
     external = table_value(table_value(values, 'external'), 'wifi')
     subnet = internal_subnet(values)
-    x18_mixer = next((mixer for mixer in mixers if mixer.name == 'X18'), None)
+    x18_mixer = next((m for m in mixers if m.is_x18), None)
     wired = {}
     if x18_mixer is not None and x18_mixer.ip_address:
         wired['x18'] = Network(

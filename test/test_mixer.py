@@ -7,11 +7,27 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from unittest import mock
 
-from showco.runtime.mixer import MixerMonitor, MixerProbeSpec, MixersMonitor, MixerSpec
+from showco.runtime.mixer import (
+    MixerMonitor,
+    MixerOscSpec,
+    MixerProbeSpec,
+    MixersMonitor,
+    MixerSpec,
+)
 from showco.runtime.models import MixerStatus
 
 
 class MixerTests(unittest.TestCase):
+    def test_subscription_requires_a_finite_positive_period(self) -> None:
+        for period in (0, -1, float('inf'), float('nan')):
+            with self.subTest(period=period), self.assertRaises(ValueError):
+                MixerOscSpec(
+                    host='localhost',
+                    port=10024,
+                    subscription_path='/xremote',
+                    resubscribe_period=period,
+                )
+
     def test_unconfigured_mixer_probe_reports_error(self) -> None:
         status = MixerMonitor().status()
 

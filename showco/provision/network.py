@@ -107,12 +107,12 @@ def configure_network(
         ]:
             if password:
                 displayed_command = [
-                    s.replace(shlex_quote(password), '[redacted]').replace(
+                    s.replace(shlex.quote(password), '[redacted]').replace(
                         password, '[redacted]'
                     )
                     for s in displayed_command
                 ]
-        print(shell_command(displayed_command), file=output)
+        print(shlex.join(displayed_command), file=output)
         if not dry_run:
             check_command_result(run_command(command))
     return 0
@@ -307,10 +307,10 @@ def external_wifi_commands(
     for i, (k, n) in enumerate(networks.items()):
         if not n.password and not n.open:
             continue
-        connection = shlex_quote(f'showco-external-{k}')
+        connection = shlex.quote(f'showco-external-{k}')
         security = (
             f'wifi-sec.key-mgmt wpa-psk wifi-sec.psk-flags 0 '
-            f'wifi-sec.psk {shlex_quote(n.password)} '
+            f'wifi-sec.psk {shlex.quote(n.password)} '
             if n.password
             else ''
         )
@@ -319,11 +319,11 @@ def external_wifi_commands(
                 'set -e',
                 f'if ! nmcli connection show {connection} >/dev/null 2>&1; then '
                 'sudo nmcli connection add type wifi '
-                f'ifname {shlex_quote(interface.name)} con-name {connection} '
-                f'ssid {shlex_quote(n.name)} connection.autoconnect no; fi',
+                f'ifname {shlex.quote(interface.name)} con-name {connection} '
+                f'ssid {shlex.quote(n.name)} connection.autoconnect no; fi',
                 f'sudo nmcli connection modify {connection} '
-                f'connection.interface-name {shlex_quote(interface.name)} '
-                f'802-11-wireless.ssid {shlex_quote(n.name)} '
+                f'connection.interface-name {shlex.quote(interface.name)} '
+                f'802-11-wireless.ssid {shlex.quote(n.name)} '
                 '802-11-wireless.mode infrastructure '
                 f'{security}ipv4.method auto ipv6.method auto '
                 f'connection.autoconnect-priority {max(-999, 999 - i)} '
@@ -390,18 +390,18 @@ def x18_ethernet_command(provision_config: config.Config) -> list[str]:
     )
     script = '\n'.join(
         [
-            f'nmcli connection show {shlex_quote(connection)} >/dev/null 2>&1 || '
+            f'nmcli connection show {shlex.quote(connection)} >/dev/null 2>&1 || '
             'sudo nmcli connection add '
-            f'type ethernet ifname {shlex_quote(interface)} '
-            f'con-name {shlex_quote(connection)}',
+            f'type ethernet ifname {shlex.quote(interface)} '
+            f'con-name {shlex.quote(connection)}',
             'sudo nmcli connection modify '
-            f'{shlex_quote(connection)} '
-            f'ifname {shlex_quote(interface)} '
+            f'{shlex.quote(connection)} '
+            f'ifname {shlex.quote(interface)} '
             'ipv4.method manual '
-            f'ipv4.addresses {shlex_quote(address)} '
+            f'ipv4.addresses {shlex.quote(address)} '
             'ipv6.method disabled '
             'connection.autoconnect yes',
-            f'sudo nmcli connection up {shlex_quote(connection)}',
+            f'sudo nmcli connection up {shlex.quote(connection)}',
         ]
     )
     return ['sh', '-c', script]
@@ -412,14 +412,14 @@ def x18_bridge_command(
 ) -> list[str]:
     network = config.internal_wifi(provision_config)
     bridge_address = x18_bridge_address(provision_config)
-    bridge_connection = shlex_quote(X18_BRIDGE_CONNECTION)
-    bridge_interface = shlex_quote(X18_BRIDGE_INTERFACE)
-    ethernet_connection = shlex_quote(X18_ETHERNET_CONNECTION)
-    ethernet_interface = shlex_quote(X18_ETHERNET_INTERFACE)
-    legacy_connection = shlex_quote(X18_LEGACY_CONNECTION)
-    wifi_connection = shlex_quote(PRIVATE_WIFI_CONNECTION)
-    wifi_name = shlex_quote(wifi_interface.name)
-    wifi_ssid = shlex_quote(config.string_or_default(network.name, 'showbox'))
+    bridge_connection = shlex.quote(X18_BRIDGE_CONNECTION)
+    bridge_interface = shlex.quote(X18_BRIDGE_INTERFACE)
+    ethernet_connection = shlex.quote(X18_ETHERNET_CONNECTION)
+    ethernet_interface = shlex.quote(X18_ETHERNET_INTERFACE)
+    legacy_connection = shlex.quote(X18_LEGACY_CONNECTION)
+    wifi_connection = shlex.quote(PRIVATE_WIFI_CONNECTION)
+    wifi_name = shlex.quote(wifi_interface.name)
+    wifi_ssid = shlex.quote(config.string_or_default(network.name, 'showbox'))
     script = [
         'set -e',
         'rollback() {',
@@ -441,7 +441,7 @@ def x18_bridge_command(
         'sudo nmcli connection modify '
         f'{bridge_connection} ifname {bridge_interface} '
         'ipv4.method shared '
-        f'ipv4.addresses {shlex_quote(bridge_address)} '
+        f'ipv4.addresses {shlex.quote(bridge_address)} '
         'ipv6.method disabled bridge.stp no connection.autoconnect yes',
         f'if ! nmcli connection show {ethernet_connection} >/dev/null 2>&1; then '
         'sudo nmcli connection add '
@@ -467,7 +467,7 @@ def x18_bridge_command(
         script.append(
             'sudo nmcli connection modify '
             f'{wifi_connection} {" ".join(private_wifi_security_arguments())} '
-            f'802-11-wireless-security.psk {shlex_quote(network.password)}'
+            f'802-11-wireless-security.psk {shlex.quote(network.password)}'
         )
     script.extend(
         [
@@ -538,14 +538,6 @@ def topology_value(value: object) -> NetworkTopology | None:
         sys.exit('ERROR: network.topology must be public, private, mixed, or empty')
 
 
-def shell_command(command: Sequence[str]) -> str:
-    return ' '.join(shlex_quote(s) for s in command)
-
-
-def shlex_quote(value: str) -> str:
-    return shlex.quote(value)
-
-
 def run(command: Sequence[str]) -> CompletedProcess[str]:
     return cast(
         CompletedProcess[str],
@@ -563,18 +555,6 @@ def check_command_result(completed: CompletedProcess[str]) -> None:
     if output:
         message = f'{message}\n{output}'
     sys.exit(message)
-
-
-def default_config_path() -> Path:
-    return DEFAULT_CONFIG_PATH
-
-
-def default_secrets_path() -> Path:
-    return DEFAULT_SECRETS_PATH
-
-
-def provision_dir() -> Path:
-    return PROVISION_DIR
 
 
 if __name__ == '__main__':

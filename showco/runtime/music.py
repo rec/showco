@@ -601,7 +601,7 @@ def controller_from_specs(
     setup: list[Path] | None = None,
     teardown: list[Path] | None = None,
 ) -> MusicController | None:
-    mixer = next((m for m in specs if m.name == 'X18'), None)
+    mixer = next((m for m in specs if m.is_x18), None)
     if mixer is None or mixer.osc is None:
         return None
     config = load_config(Path.home() / '.config/showco/music.toml')

@@ -11,7 +11,7 @@
   function action(fields) {
     const request = ++submission;
     result.textContent = 'Sending…';
-    return fetch('/actions', {
+    return fetch(main.action, {
       method: 'POST',
       signal: AbortSignal.timeout(15000),
       headers: {Accept: 'application/json'},

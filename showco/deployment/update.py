@@ -363,7 +363,7 @@ def install_recs_service(
     directory = root / 'recs'
     arguments = ['uv', 'run', '--locked', 'recs', 'daemon', 'install']
     forward_audio = provision_config.stream.enabled and any(
-        m.name == 'X18' for m in provision_config.mixers
+        m.is_x18 for m in provision_config.mixers
     )
     if forward_audio:
         arguments.append('--forward-audio')

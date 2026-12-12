@@ -329,6 +329,9 @@ class Page(BaseModel, frozen=True):
     model_config = ConfigDict(extra='forbid')
 
 
+OPERATOR_PAGES = {'main', 'people'}
+
+
 class Gui(BaseModel, frozen=True):
     version: Literal[1]
     name: str
@@ -339,7 +342,9 @@ class Gui(BaseModel, frozen=True):
     @model_validator(mode='after')
     def _validate_references(self) -> Gui:
         names = {page.name for page in self.pages}
-        if self.default_page not in names:
+        if reserved := names & OPERATOR_PAGES:
+            raise ValueError(f'Operator page names are reserved: {sorted(reserved)}')
+        if self.default_page not in names and self.default_page not in OPERATOR_PAGES:
             raise ValueError(f'default_page {self.default_page!r} is not declared')
         if len(names) != len(self.pages):
             raise ValueError('page names must be unique')
@@ -348,10 +353,11 @@ class Gui(BaseModel, frozen=True):
         return self
 
     def page(self, name: str) -> Page:
+        for page in self.pages:
+            if page.name == name:
+                return page
         return next(
-            page
-            for page in self.pages
-            if page.name == name or page.title.casefold() == name.casefold()
+            page for page in self.pages if page.title.casefold() == name.casefold()
         )
 
     def page_at(self, path: str) -> Page | None:

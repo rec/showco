@@ -92,7 +92,7 @@ class ServerTests(unittest.TestCase):
             document = gui_schema.parse_gui(
                 config.replace('light_mode = true', setting), 'test GUI'
             )
-            for path in ('/main', '/people'):
+            for path in ('/', '/main', '/people'):
                 with self.subTest(path=path, theme=theme):
                     handler = object.__new__(ShowcoHandler)
                     handler.path = path
@@ -190,18 +190,39 @@ class ServerTests(unittest.TestCase):
             ],
         )
 
-    def test_waveform_connections_do_not_use_normal_request_slots(self) -> None:
+    def test_main_actions_reach_controller_while_other_slots_are_busy(self) -> None:
         handler = object.__new__(ShowcoHandler)
         handler.server = mock.Mock(
-            request_slots=BoundedSemaphore(1),
-            waveform_slots=BoundedSemaphore(MAX_WAVEFORM_CONNECTIONS),
+            request_slots=BoundedSemaphore(0),
+            waveform_slots=BoundedSemaphore(0),
+            people_slots=BoundedSemaphore(0),
+            status_slots=BoundedSemaphore(0),
+            main_slots=BoundedSemaphore(1),
         )
-        handler.send_error = mock.Mock()
-        for _ in range(MAX_WAVEFORM_CONNECTIONS):
-            self.assertTrue(handler.server.waveform_slots.acquire(blocking=False))
+        handler.path = '/main'
+        handler.connection = mock.Mock()
+        handler.app = mock.Mock()
+        handler._log_action = mock.Mock()
+        handler._json_action = mock.Mock()
+        for action in ('show-stop', 'show-shutdown'):
+            data = f'action={action}'.encode()
+            handler.headers = {
+                'Content-Length': str(len(data)),
+                'Accept': 'application/json',
+            }
+            handler.rfile = BytesIO(data)
+            handler.do_POST()
+            handler.app.run_action.assert_called_with({'action': action})
 
-        self.assertTrue(handler._acquire_request())
-        handler.server.request_slots.release()
+    def test_show_route_opens_maintenance_page(self) -> None:
+        handler = object.__new__(ShowcoHandler)
+        handler.path = '/show'
+        handler.server = mock.Mock(request_slots=BoundedSemaphore(1))
+        handler.app = mock.Mock()
+        handler._html = mock.Mock()
+        with mock.patch.object(server.views, 'configured_page') as render:
+            handler.do_GET()
+        self.assertEqual(render.call_args.args[0].name, 'show')
 
     def test_form_rejects_large_request(self) -> None:
         handler = object.__new__(ShowcoHandler)

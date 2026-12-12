@@ -1,9 +1,38 @@
 # showCo issue review
 
-Reviewed main at `22ac33f`, including the new peak indicators. This is a static
-review of code, tests and user documentation. The checks below describe how
-to reproduce each risk with fakes or disposable fixtures. They are not results
-from a live show. No production changes are included.
+## Resolution record
+
+The findings below describe revision `22ac33f`. Line numbers, old names and
+reproduction steps refer to that revision. See the [operator guide](../doc/README.md)
+for current controls. These checks use fakes and disposable files.
+
+| Findings | Resolution | Regression coverage in `test/` |
+| --- | --- | --- |
+| 1 | On a rejected poweroff, restore only the pause taken for that request in the same recorder session. Report uncertain power and recording states independently. | `test_operator.py` |
+| 2, 11 | Store text per draft, check for intervening edits, require explicit recovery and bound requests. Ignore late reads and superseded failures. | `browser_operator.cjs` |
+| 3, 7, 8 | Separate the open show from publisher ownership. Serialize launches, release failed workers and retry on deadlines. Unknown delivery triggers a status check. | `test_show.py`, `test_operator.py` |
+| 4, 5 | Cancel cable tests, wait for routing restoration and serialize audio transitions. Shutdown supersedes pending Stop work. | `test_show.py`, `test_cable_test.py`, `test_music.py` |
+| 6, 18, 19 | Check ancestry and collisions before downtime, exclude simultaneous updates, save settings after writers stop and reinstall the previous manual publisher unit during rollback. | `test_target_update.py` |
+| 9, 10 | Separate Main action capacity from polls, cancel during preparation and refresh recorder evidence independently when the composite snapshot expires. | `test_server.py`, `test_show.py`, `test_operator.py` |
+| 12, 21 | Ignore historical peaks and retain up to 16 recent waveform sources. Resynchronize browsers on eviction. | `test_waveforms.py`, `test_server.py`, `browser_operator.cjs` |
+| 13–15 | Preserve committed profiles, retry missing labels separately, show recorder assignments during mixer disagreement and share device counts and selectors. | `test_operator.py`, `test_provision_config.py` |
+| 16, 17 | Require new write evidence per recorder session and show input write faults on Main. | `test_recording_progress.py`, `browser_operator.cjs` |
+| 20 | Reject incomplete stereo frames and stop stalled decoders. Preserve playlist order with a set for membership. | `test_music.py` |
+| 22, 23 | Use closed journal bounds to select groups and read full details only where needed. Keep later evidence after a malformed monitoring line. | `test_report.py` covers a four-hour open journal and 101 closed sessions separately. |
+| 24 | Check rendered content against its digest before reuse and publish atomically. | `test_movie.py` |
+
+Show control lives in `runtime/show.py`. Publisher grants, maintenance retry
+timing, the device inventory and mute intent now have distinct names. Exact
+page names take priority, Main and People are reserved, and `/show` opens
+the maintenance page. Mixer validation uses field constraints. Provisioning
+uses standard shell quoting and rollback uses reccy's atomic file writer.
+The two guides separate performance steps from setup and deployment.
+
+The Node checks exercise both operator scripts with controlled replies,
+storage, events and time. They do not measure tablet rendering or prove
+physical audio, broadcast delivery, Pi poweroff or live rollback.
+
+## Original audit at `22ac33f`
 
 ## First priority
 

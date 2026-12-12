@@ -322,6 +322,16 @@
           : `profile:${fields.musician}:${field}`;
         row.textContent = assignment ? `Unsaved ${key}: ${fields.name} · ${fields.instrument} `
           : `Unsaved ${fields.musician} ${field}: ${fields[field]} `;
+        function unchanged() {
+          try {
+            if (localStorage.getItem(id) === JSON.stringify({fields})) return true;
+          } catch {
+            results.textContent = 'Local draft storage is unavailable';
+            return false;
+          }
+          results.textContent = 'Draft changed in another tab. Reload People to review.';
+          return false;
+        }
         function discard() {
           persist({id}, true);
           recovered.delete(id);
@@ -330,6 +340,7 @@
         }
         const apply = toggle('Save', 'Save recovered draft');
         apply.addEventListener('click', () => {
+          if (!unchanged()) return;
           const track = rows.get(key)?.track;
           if (drafts[key] || (assignment && (!track || track.musician !== fields.previous_name ||
               track.instrument !== fields.previous_instrument))) {
@@ -340,7 +351,7 @@
           discard();
         });
         const clear = toggle('Discard', 'Discard recovered draft');
-        clear.addEventListener('click', discard);
+        clear.addEventListener('click', () => { if (unchanged()) discard(); });
         row.append(apply, clear);
         unsaved.append(row);
       }

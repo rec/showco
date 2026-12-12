@@ -25,9 +25,7 @@ def remote_command(
     private = config.internal_wifi(provision_config)
     external = config.networks_at(provision_config, 'external', 'wifi')
     x18_network = config.x18(provision_config)
-    x18_mixer = next(
-        (mixer for mixer in provision_config.mixers if mixer.name == 'X18'), None
-    )
+    x18_mixer = next((m for m in provision_config.mixers if m.is_x18), None)
     x18_host = x18_mixer.osc.host if x18_mixer and x18_mixer.osc else ''
     x18_subnet = private.subnet
     if x18_network is not None:

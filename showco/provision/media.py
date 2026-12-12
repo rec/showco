@@ -477,7 +477,7 @@ def streamo_arguments(provision_config: config.Config) -> list[str]:
             )
     if provision_config.stream.enabled:
         for mixer in provision_config.mixers:
-            if mixer.name == 'X18':
+            if mixer.is_x18:
                 for name in mixer.audio_device_names:
                     arguments.extend(['--recs-device', name])
     return arguments

@@ -25,6 +25,7 @@ function page(tab, fetch, saved = {}) {
     return elements.get(key);
   };
   main.querySelector = element;
+  main.action = '/main';
   const document = {
     documentElement:new Element(), createElement:() => new Element(),
     querySelector: key => key === '.people-layout' ? {dataset:{rehearsal:'false'}}
@@ -56,7 +57,7 @@ async function test() {
     recording_inputs:[{fault:true,name:'Input 1',message:'Writes disabled'}],
     people_devices:{X18:{name:'X18',online:true,channels:2}}};
   const main = page('operator',async (path,options)=>{
-    if (path === '/actions') {
+    if (path === '/main') {
       assert.ok(options.signal);
       throw new DOMException('timeout','TimeoutError');
     }
@@ -110,6 +111,11 @@ async function test() {
   await settle();
   assert.equal(posts.length,0);
   assert.match(people.element('action-result').textContent,/changed/);
+  const [id] = Object.keys(saved);
+  saved[id] = JSON.stringify({fields:{action:'people-assign',name:'Newer'}});
+  people.element('unsaved-edits').children[0].children[1].listeners.click();
+  assert.match(saved[id],/Newer/);
+  assert.match(people.element('action-result').textContent,/another tab/);
   for (const [db,band] of [[-13,'green'],[-12,'yellow'],[-4,'orange']]) {
     people.batch(10 ** (db/20));
     assert.equal(dot.dataset.signal,band);

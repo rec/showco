@@ -44,6 +44,7 @@ DIAGNOSTICS_LOCK = threading.Lock()
 
 MAX_ACTION_BYTES = 65_536
 MAX_CONCURRENT_REQUESTS = 8
+MAX_MAIN_ACTIONS = 3
 MAX_WAVEFORM_CONNECTIONS = 4
 MAX_STATUS_REQUESTS = 2
 CONNECTION_TIMEOUT_SECONDS = 10
@@ -105,6 +106,9 @@ class ShowcoHandler(BaseHTTPRequestHandler):
                 return
             try:
                 payload = self.app.workflow_status(status)
+            except TimeoutError as error:
+                self.send_error(503, str(error))
+                return
             finally:
                 self.app.action_lock.release()
             self._json(payload)
@@ -113,10 +117,9 @@ class ShowcoHandler(BaseHTTPRequestHandler):
             download_diagnostics(self)
             return
         document = gui_schema.current_gui()
-        if self.path in {'/main', '/people'} or (
-            self.path in {'/', '/show'} and document.default_page == 'show'
-        ):
-            people = self.path == '/people'
+        path = f'/{document.default_page}' if self.path == '/' else self.path
+        if path.removeprefix('/') in gui_schema.OPERATOR_PAGES:
+            people = path == '/people'
             self._html(
                 views.operator_page(
                     people,
@@ -125,8 +128,6 @@ class ShowcoHandler(BaseHTTPRequestHandler):
                 )
             )
             return
-        default_path = f'/{document.page(document.default_page).name}'
-        path = default_path if self.path == '/' else self.path
         page = document.page_at(path)
         if page is None:
             self.send_error(404)
@@ -213,12 +214,15 @@ class ShowcoHandler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def do_POST(self) -> None:
-        if not self._acquire_request():
+        server = cast(ShowcoServer, self.server)
+        slots = server.main_slots if self.path == '/main' else server.request_slots
+        if not slots.acquire(blocking=False):
+            self.send_error(503, 'showCo is busy')
             return
         try:
             self._do_post()
         finally:
-            cast(ShowcoServer, self.server).request_slots.release()
+            slots.release()
 
     def _do_post(self) -> None:
         if self.path not in {'/actions', '/main', '/musicians'}:
@@ -283,12 +287,6 @@ class ShowcoHandler(BaseHTTPRequestHandler):
             raise FormError(400, 'action body is malformed') from None
         return {key: value for key, value in pairs}
 
-    def _acquire_request(self) -> bool:
-        if cast(ShowcoServer, self.server).request_slots.acquire(blocking=False):
-            return True
-        self.send_error(503, 'showCo is busy')
-        return False
-
     def _log_action(self, action: str, result: models.ActionResult) -> None:
         detail = result.message.replace('\n', ' ')[:240]
         log = LOGGER.info if result.ok else LOGGER.error
@@ -337,11 +335,16 @@ class ShowcoServer(ThreadingHTTPServer):
     def __init__(self, address: tuple[str, int], handler: type[ShowcoHandler]) -> None:
         super().__init__(address, handler)
         self.request_slots = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)
+        self.main_slots = threading.BoundedSemaphore(MAX_MAIN_ACTIONS)
         self.waveform_slots = threading.BoundedSemaphore(MAX_WAVEFORM_CONNECTIONS)
         self.status_slots = threading.BoundedSemaphore(MAX_STATUS_REQUESTS)
         self.people_slots = threading.BoundedSemaphore(1)
         self.connection_slots = threading.BoundedSemaphore(
-            MAX_CONCURRENT_REQUESTS + MAX_WAVEFORM_CONNECTIONS + MAX_STATUS_REQUESTS + 1
+            MAX_CONCURRENT_REQUESTS
+            + MAX_WAVEFORM_CONNECTIONS
+            + MAX_STATUS_REQUESTS
+            + MAX_MAIN_ACTIONS
+            + 1
         )
         self.performance = None
         self.daemon_threads = True
@@ -452,7 +455,7 @@ def make_server(
         lyte if lyte is not None else LyteClient(enabled=lyte_enabled),
         (
             cable_tester_from_specs(recs_client, mixer_specs)
-            if mixer_specs and any(m.name == 'X18' for m in mixer_specs)
+            if mixer_specs and any(m.is_x18 for m in mixer_specs)
             else None
         ),
         music_controller,
@@ -476,9 +479,7 @@ def make_server(
         app.recovery_restart = recovery_restart
     if soundcheck_disk_identity is not None:
         app.soundcheck.identity = soundcheck_disk_identity
-    osc = next(
-        (m.osc for m in mixer_specs or () if 'X18' in m.audio_device_names), None
-    )
+    osc = next((m.osc for m in mixer_specs or () if m.is_x18), None)
     if osc is not None and people_x18 is None:
         people_x18 = partial(X18OscClient, osc.host, osc.port, timeout_seconds=0.15)
     app.people_editor.x18 = people_x18

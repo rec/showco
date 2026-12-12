@@ -15,65 +15,78 @@ switching Wi-Fi. Leave the command running; Ctrl-C closes the tunnel. Use
 Main and People use the light theme by default. Set `light_mode = false` at
 the top level of the GUI TOML file to use the dark theme.
 
-Open **Main** for the three show controls. recs starts recording at boot and
-the show controls keep the current session running until shutdown.
-
-- **Start show** adds a recs marker and starts Twitch. If the publisher drops,
-  showCo tries again immediately, then waits 200 ms, 1 second, and 2 seconds
-  between attempts. Press **Reconnecting** to request an immediate retry
-  with a 200 ms connection deadline.
-- **Stop show** adds an end marker, cancels retries, runs the stream closing
-  sequence, and fades in exit music when configured. Recording continues
-  through the closing sequence and exit music.
-- **Shutdown** cancels retries, stops Twitch, and requests Pi poweroff. Wait
-  for poweroff before unplugging the Pi.
-
-**Main** shows one row per device, with a vertical peak meter for each physical
-input. A device you have seen before shows its last known layout while offline.
-Open **People** to edit the X18 and Flow 8 track assignments. The Musician and
-Instrument fields suggest saved values and accept new ones. Selecting or typing
-a musician opens that person's profile. Edits save when you leave a field, and
-the browser keeps drafts for saves interrupted by closing the page.
-
-**M** updates mixer mute only. **S** links or splits supported mixer pairs
-and updates the equivalent recs tracks. Fixed pairs and controls whose state
-showCo cannot verify are read-only.
-
-Silence filtering can pause file growth. Performance Lock applies to protected
-maintenance actions. The three Main controls remain available during a show.
-
-For failed closing credits, inspect the stream and recorder before recovering.
-Abandoning closing restarts recording; manually finishing teardown requires
-confirmation that broadcasting ended.
-
-Set-list cues and lighting Go/Back are manual and independent. Saving a list
-resets its cursor. Resolve lost cue acknowledgments explicitly: retrying can
-duplicate a marker or restart a lighting look. Acknowledgment is not proof of
-physical output.
-
 ### Before the performance
 
-1. Confirm the intended removable recording disk, capacity and required inputs.
-2. In Soundcheck, select inputs, make sound and verify at least one second saved
-   per input. If paused, first resume recording, then start the sample.
-3. Pause through Soundcheck, select the sample on Playback, listen and confirm
-   what you heard. Resume recording afterward.
-4. Check physical lighting and receive the broadcast externally when enabled.
-5. Enable Performance lock and keep recording evidence visible.
+1. Open `/soundcheck` on the same host. Check the recording disk, free space
+   and expected inputs. Resume recording if paused and begin a sample.
+2. Make sound on each input. Check that at least one second was saved per
+   input. Meters show incoming signal. Silence filtering can stop file growth.
+3. Pause recording from Soundcheck and listen to the sample on `/playback`.
+   Confirm playback in Soundcheck. **Resume recording** on `/performance`
+   immediately afterwards and check that saved audio advances with sound.
+4. Check physical lighting and receive a test broadcast externally if enabled.
+   Enable Performance Lock on `/performance`. It protects maintenance actions.
+   Main's three buttons remain available throughout.
 
 Repeat soundcheck after cabling, gain or hardware changes. For installation
-acceptance, also test power cycling, late devices, recordings after remounting,
-tablet/mixer access and a five-hour run with all services. See [hardware checks](../plan/hardware.md).
-The first lighting installation is planned for two Twinkly strings; wearable
-lighting is deferred while the garment hardware is out of use; retain its lyte
-catalogue without changing the default installation for it. End-to-end
-acceptance for the performance hardware and revisions remains unrecorded.
+tests see [hardware checks](../plan/hardware.md).
+
+### Main
+
+Open `/main`. recs normally records from boot until shutdown. Starting and
+stopping a show leave the recording session running.
+
+- **Start show** requests a recs marker and starts Twitch. A marker or
+  “Starting show” alone does not confirm delivery. Look for Twitch streaming
+  and check the broadcast from a second device.
+- **Reconnecting** means showCo is checking or retrying. After a confirmed
+  drop it tries immediately, then after 200 ms, 1 second and every 2 seconds.
+  Tap to retry with a 200 ms deadline. When Twitch status is unavailable,
+  tapping checks status first to avoid launching a second publisher.
+- **Stop show** marks the end and cancels retries, including a late connection.
+  With music control configured, a live stream can run closing credits before
+  exit music fades in. A disconnected stream skips credits once stopped.
+  Without music control, Stop ends the stream directly.
+- **Shutdown** stops publishing, requests a recording pause and powers down
+  the Pi. Wait for poweroff before unplugging. If rejected, check recording
+  status and resume on `/performance` if needed. If the request times out,
+  verify whether the Pi is shutting down before taking further action.
+
+To stop only Twitch, use **Stop Twitch** on `/show`. Start on Main resumes
+publishing within the open show without adding a second start marker.
+If credits fail, check the stream and recorder before using `/actions`.
+Abandoning closing restarts recording. Finish teardown manually only after
+confirming the broadcast has ended.
+
+### People
+
+Open `/people`. Select a saved musician and instrument or type new values.
+Select a musician to edit their profile. Leave a field to save. After a
+lost reply, check current values before retrying. Reopening the page lets
+you **Save** or **Discard** recovered text. Re-enter an assignment if its
+track changed. Mute and link commands are never replayed on reload.
+
+**M** controls mixer mute. **S** links or splits supported pairs in both
+the mixer and recs. **!** means their layouts differ. Check the displayed
+recs assignments, then tap **!** to match the mixer to them. Fixed pairs
+and unavailable switches cannot be changed.
+
+Both tabs remember channel counts while a device is offline. A new device
+needs to connect once to show its inputs. Meters need fresh samples.
+
+### Cues
+
+Set-list cues and lighting Go/Back are independent. Saving a list resets
+its cursor. Check physical output before retrying a lost acknowledgment.
+Retrying can duplicate a marker or restart a lighting look.
 
 ## Configure and deploy
 
 Public settings live in [`showco/provision/config.toml`](../showco/provision/config.toml).
 Private values overlay them from ignored `showco/provision/secrets.toml`.
-Keep passwords, stream keys, tokens and client secrets there.
+Keep passwords, stream keys, tokens and client secrets there. For Twitch
+authorization put the full callback URL, including the pending state, in
+`stream.callback_url`. A code alone will fail.
 
 | Setting | Meaning |
 | --- | --- |
@@ -122,18 +135,23 @@ showco --sync recs                   # publish and refresh internal dependency p
 
 Normal provisioning installs missing system packages without upgrading existing
 ones. Code updates preserve recs settings unless `--clear-settings` is requested.
-Affected services stop during replacement. Failed updates attempt rollback;
-power loss is not covered. Deployment is not a read-only diagnostic.
+Target updates require a fast-forward and reject untracked files that would
+be overwritten. Preserve conflicting work before retrying. Wait for any other
+update or configuration change to finish. Affected services stop during
+replacement. Failed updates attempt rollback. Check service status and start
+Twitch manually when ready. Rollback cannot recover from power loss.
 
 Release options are mutually exclusive: `--release-dry` previews versions,
 `--release-only` publishes releases, and `--release` publishes then deploys.
 Publication requires clean worktrees, including untracked files.
 
-For split provisioning, `showco --no-media` prepares software on a Pi with its
-system packages installed. Later, `showco --media-only` transfers media and
-finishes service configuration over local SSH without Internet access. Use the
-same configuration and explicit media selections. Local rendering dependencies
-must already be available offline.
+For split provisioning, run `showco --no-media` on a Pi with system packages
+already installed. Services keep running. Then use `showco --media-only`
+with the same configuration and explicit media selections to finish over
+local SSH, including service changes and any required reboot. Before going
+offline, run `showco render` for a movie recipe or ensure local rendering
+dependencies are available. Old renders without a content checksum and
+damaged cached movies need rendering again.
 
 ### Media and rendering
 
@@ -168,13 +186,17 @@ replaces the saved movie and cannot be combined with `--movie`. `--photos`
 supplies live photos separately from images baked into the movie. Photos pan
 and zoom; title and closing cards stay fixed.
 
-Packages stage before configuration changes. Matching files can be reused from
-the Pi. Default comparison uses paths, sizes and modification times;
-`verify_media = true` checks SHA-256 contents. Local staging needs space for
-the full package. Transfer failure leaves the installed version available.
-`--stop-streamo` stops publishing before applying replacement configuration.
-Published versions remain on disk and may need maintenance cleanup. Downloaded
-photo inboxes remain outside the versioned package.
+Allow local space for a full package. Keep selected files unchanged until
+transfer finishes. The Pi can reuse files matching path, size and modification
+time. Set `verify_media = true` to compare SHA-256 contents. Transfer and
+verification finish before switching configuration. On failure, fix the
+source or connection and repeat the transfer. The prior version stays available.
+Use `--stop-streamo` to stop publishing before applying changes.
+
+Allow space on the Pi for retained versions under
+`~/.local/share/showco/media/versions/` and failed staging directories.
+Photo inboxes in `media/photos/NNN/incoming` and feed cursors persist across
+versions.
 
 Audio directories play alphabetically unless `score.toml` supplies an order:
 

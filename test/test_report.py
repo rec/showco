@@ -314,6 +314,26 @@ def test_collected_report_filters_saved_histories_to_the_show(
     )
 
 
+def test_open_four_hour_journal_uses_latest_event_despite_out_of_order_records(
+    tmp_path: Path,
+) -> None:
+    writer = session_record.SessionRecordWriter(
+        tmp_path / 'session-record.jsonl', START.isoformat()
+    )
+    for second in range(14400, 0, -1):
+        writer.write(
+            session_record.EventRecord(
+                type='source_online',
+                timestamp=(START + timedelta(seconds=second)).isoformat(),
+                source='X18',
+            )
+        )
+    writer.close()
+    saved = report_scan.recording_session(tmp_path)
+    assert saved.open
+    assert saved.ended_at == START + timedelta(hours=4)
+
+
 def test_latest_report_skips_full_reads_of_historical_journals(tmp_path: Path) -> None:
     latest = make_recording(tmp_path / 'latest', seconds=61)
     for day in range(1, 101):
