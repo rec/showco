@@ -6,8 +6,11 @@ import pytest
 from showco.deployment import deploy, local_update, releases
 
 
-def test_update_only_uses_all_suspects_without_provisioning(tmp_path: Path) -> None:
+def test_update_only_uses_all_suspects_without_provisioning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     with (
+        mock.patch.object(Path, 'home', return_value=tmp_path),
         mock.patch.object(deploy.machine_role, 'machine_role', return_value=''),
         mock.patch.object(
             deploy.provision, 'local_checkout_directory', return_value=tmp_path
@@ -23,6 +26,9 @@ def test_update_only_uses_all_suspects_without_provisioning(tmp_path: Path) -> N
         config.assert_not_called()
         assert refresh.call_args.kwargs['update_only']
         assert publish.call_args.kwargs['update_only']
+    [log] = (tmp_path / '.local/state/showco/releases').glob('*.log')
+    assert str(log) in capsys.readouterr().out
+    assert log.read_text().startswith('Dependency update for ')
 
 
 @pytest.mark.parametrize(

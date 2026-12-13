@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from shutil import which
 from subprocess import run
-from typing import TextIO
+from typing import IO, TextIO
 from urllib.error import URLError
 from urllib.request import urlopen
 
@@ -166,13 +166,14 @@ def execute(
     plans: list[ReleasePlan],
     run_command: update.RunCommand,
     output: TextIO,
+    log: IO[str],
     *,
     update_only: bool = False,
 ) -> bool:
     script = None if update_only else which('release.py')
     if not update_only and not script:
         raise ValueError('release.py must be available on PATH')
-    errors: dict[str, str] = {}
+    failed: list[str] = []
     blocked_projects: dict[str, list[str]] = {}
     available: dict[str, str] = {}
     needed = {n for p in plans for n in p.dependencies}
@@ -180,7 +181,7 @@ def execute(
         program = item.program
         name = program.name
         if blocked := [
-            n for n in item.dependencies if n in errors or n in blocked_projects
+            n for n in item.dependencies if n in failed or n in blocked_projects
         ]:
             blocked_projects[name] = sorted(blocked)
             continue
@@ -234,17 +235,18 @@ def execute(
             if not updated and not (script and proposed):
                 print(f'{name}: unchanged', file=output)
         except (OSError, ValueError) as error:
-            errors[name] = str(error)
-            print(f'{name}: failed (details at end)', file=output, flush=True)
+            failed.append(name)
+            print(f'\n{name}: {error}', file=log, flush=True)
+            print(f'{name}: failed (see release log)', file=output, flush=True)
     if blocked_projects:
         print('\nBlocked projects', file=output)
         for name, providers in blocked_projects.items():
-            print(f'{name}: blocked by {", ".join(providers)}', file=output)
-    if errors:
-        print('\nFailures', file=output)
-        for name, error in errors.items():
-            print(f'{name}: {error}', file=output)
-    return not errors
+            message = f'{name}: blocked by {", ".join(providers)}'
+            print(message, file=output)
+            print(message, file=log)
+    if failed:
+        print(f'Failed projects: {", ".join(failed)}', file=output)
+    return not failed
 
 
 def confirm_release(

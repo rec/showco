@@ -173,6 +173,23 @@ def check(program: update.Program, run_command: update.RunCommand) -> None:
             run_command,
         )
     if (root / 'Cargo.toml').exists():
+        manifest = tomllib.loads((root / 'pyproject.toml').read_text())
+        if manifest.get('build-system', {}).get('build-backend') == 'maturin':
+            checked(
+                program,
+                [
+                    'uv',
+                    'run',
+                    '--locked',
+                    '--no-editable',
+                    '--directory',
+                    str(root),
+                    'python',
+                    str(Path(__file__).with_name('maturin_checks.py').resolve()),
+                ],
+                run_command,
+            )
+            return
         for action in ('check', 'test'):
             checked(
                 program,

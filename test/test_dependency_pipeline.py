@@ -58,6 +58,7 @@ class Pipeline:
         self.unavailable = ''
         self.failed_release = ''
         self.output = StringIO()
+        self.log = StringIO()
 
     def execute(self, *projects: str, update_only: bool = False) -> bool:
         with (
@@ -69,7 +70,7 @@ class Pipeline:
                 list(projects), self.root, self.command, update_only=update_only
             )
             return releases.execute(
-                plans, self.command, self.output, update_only=update_only
+                plans, self.command, self.output, self.log, update_only=update_only
             )
 
     def command(self, args: Sequence[str]) -> CompletedProcess[str]:
@@ -246,29 +247,57 @@ def test_failure_leaves_consumer_alone_and_continues_elsewhere(
         git(provider, 'commit', '--allow-empty', '-m', 'Unpublished work')
     before = (provider / 'uv.lock').read_bytes()
     assert not pipeline.execute('recs', 'dvice'), pipeline.output.getvalue()
-    progress, failures = pipeline.output.getvalue().split('\nFailures\n')
+    progress = pipeline.output.getvalue()
+    failures = pipeline.log.getvalue().split('\nrecs: blocked by ufor')[0].strip()
     assert 'recs: blocked by ufor' in progress
     assert 'dvice: released 1.2.4' in progress
     assert 'successful publisher output' not in progress
+    assert 'ufor: failed (see release log)' in progress
+    assert 'Failed projects: ufor' in progress
+    assert 'upload failed' not in progress
+    assert 'incompatible dependency' not in progress
     assert 'recs:' not in failures
     assert failures.startswith('ufor: ')
     assert ('dvice', '1.2.4') in pipeline.published
     assert git(consumer, 'rev-list', '--count', 'HEAD') == '1'
     if failure == 'release':
         assert failures == (
-            'ufor: release failed (exit 3)\nbuilding distribution\nupload failed\n'
+            'ufor: release failed (exit 3)\nbuilding distribution\nupload failed'
         )
         pipeline.failed_release = ''
         assert pipeline.execute('recs'), pipeline.output.getvalue()
         assert ('ufor', '1.2.4') in pipeline.published
     elif failure != 'pypi':
         if failure == 'tests':
-            assert failures.endswith('incompatible dependency\n')
+            assert failures.endswith('incompatible dependency')
         assert (provider / 'uv.lock').read_bytes() == before
         assert git(provider, 'rev-list', '--count', 'origin/main') == '1'
     else:
         assert not pipeline.execute('recs')
         assert pipeline.published.count(('ufor', '1.2.4')) == 1
+
+
+def test_maturin_rust_checks_use_the_candidate_python_environment(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / 'Cargo.toml').touch()
+    (tmp_path / 'pyproject.toml').write_text(
+        '[build-system]\nbuild-backend = "maturin"\n'
+    )
+    program = update.Program(name='middy', directory=tmp_path, service_names=[])
+    runner = mock.Mock(return_value=CompletedProcess([], 0, '', ''))
+    dependency_update.check(program, runner)
+    [command] = runner.call_args.args
+    assert command[:7] == [
+        'uv',
+        'run',
+        '--locked',
+        '--no-editable',
+        '--directory',
+        str(tmp_path),
+        'python',
+    ]
+    assert Path(command[7]).name == 'maturin_checks.py'
 
 
 def test_nested_crate_and_python_overrides_share_release(tmp_path: Path) -> None:

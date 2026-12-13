@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import sys
+from datetime import datetime
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Literal
 
 import tyro
@@ -292,17 +295,39 @@ def prepare_releases(options: provision.DeployOptions, selected: list[str]) -> i
                 run_command,
             )
             return 0
-        plans = releases.plan_releases(
-            selected,
-            root,
-            run_command,
-            update_only=options.update_only,
-            synchronize=options.suspects,
-        )
-        return int(
-            not releases.execute(
-                plans, run_command, sys.stdout, update_only=options.update_only
-            )
-        )
+        log_directory = Path.home() / '.local/state/showco/releases'
+        log_directory.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(
+            mode='w',
+            encoding='utf-8',
+            dir=log_directory,
+            prefix=f'{datetime.now():%Y-%m-%d_%H-%M-%S}_',
+            suffix='.log',
+            delete=False,
+        ) as log:
+            action = 'Dependency update' if options.update_only else 'Release run'
+            print(f'{action} started. Log: {log.name}', flush=True)
+            print(f'{action} for {", ".join(selected)}', file=log, flush=True)
+            try:
+                plans = releases.plan_releases(
+                    selected,
+                    root,
+                    run_command,
+                    update_only=options.update_only,
+                    synchronize=options.suspects,
+                )
+                ok = releases.execute(
+                    plans,
+                    run_command,
+                    sys.stdout,
+                    log.file,
+                    update_only=options.update_only,
+                )
+            except (OSError, ValueError) as error:
+                print(str(error), file=log, flush=True)
+                sys.exit(f'{action} failed. See {log.name}')
+            result = 'complete' if ok else 'failed'
+            print(f'{action} {result}. Log: {log.name}', flush=True)
+            return int(not ok)
     except (OSError, ValueError) as error:
         sys.exit(f'ERROR: {error}')

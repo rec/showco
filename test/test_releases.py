@@ -125,9 +125,10 @@ def test_release_orders_git_overrides_without_changing_pins(
     assert manifest.read_text() == original
 
 
-def test_release_only_publishes_and_stops_before_deployment() -> None:
+def test_release_only_publishes_and_stops_before_deployment(tmp_path: Path) -> None:
     operations = mock.Mock()
     with (
+        mock.patch.object(Path, 'home', return_value=tmp_path),
         mock.patch.object(deploy.machine_role, 'require_provisioning_machine'),
         mock.patch.object(deploy.provision, 'resolved_config') as resolve,
         mock.patch.object(
@@ -166,6 +167,25 @@ def test_release_dry_prints_versions_without_preparing_repos_or_pi(
     prepare.assert_not_called()
     publish.assert_not_called()
     resolve.assert_not_called()
+
+
+def test_release_planning_failure_is_saved_in_a_run_log(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    details = 'git fetch failed\nremote connection refused'
+    with (
+        mock.patch.object(Path, 'home', return_value=tmp_path),
+        mock.patch.object(deploy.machine_role, 'require_provisioning_machine'),
+        mock.patch.object(releases, 'plan_releases', side_effect=ValueError(details)),
+        pytest.raises(SystemExit, match='Release run failed. See') as error,
+    ):
+        deploy.main(['--release-only'])
+    [log] = (tmp_path / '.local/state/showco/releases').glob('*.log')
+    output = capsys.readouterr().out
+    assert str(log) in output
+    assert str(log) in str(error.value)
+    assert details in log.read_text()
+    assert details not in output
 
 
 def test_release_continues_to_deployment_after_publishing() -> None:
