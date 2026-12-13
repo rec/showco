@@ -14,25 +14,25 @@ dependencies = [
     "numpy",
     "packaging",
     "pydantic>=2.13.4",
-    "reccy>=0.2.2",
-    "recs>=0.13.2",
+    "reccy>=0.3.0",
+    "recs>=0.15.0",
     "sounddevice",
-    "streamo>=0.2.1",
+    "streamo>=0.3.0",
     "tomlkit>=0.15.2",
     "tqdm>=4.70.0",
     "typing-extensions>=4.10.0",
     "tyro>=1.0.15",
-    "ufor>=0.3.1",
+    "ufor>=0.4.0",
 ]
 
 [tool.uv]
 exclude-newer = "1 week"
 
 [tool.uv.sources]
-reccy = { git = "https://github.com/rec/reccy.git", branch = "main" }
-recs = { git = "https://github.com/rec/recs.git", branch = "main" }
-streamo = { git = "https://github.com/rec/streamo.git", branch = "main" }
-ufor = { git = "https://github.com/rec/ufor.git", branch = "main" }
+reccy = { git = "https://github.com/rec/reccy.git",  tag = "v0.3.0"}
+recs = { git = "https://github.com/rec/recs.git",  tag = "v0.15.0"}
+streamo = { git = "https://github.com/rec/streamo.git",  tag = "v0.3.0"}
+ufor = { git = "https://github.com/rec/ufor.git",  tag = "v0.4.0"}
 
 [project.scripts]
 showco = "showco.cli:main"
