@@ -216,7 +216,10 @@ def checked(
 ) -> str:
     result = update.run_step(program.name, 'dependencies', command, run_command)
     if not result.ok:
-        raise ValueError(f'{" ".join(command)} failed: {result.output.strip()}')
+        raise ValueError(
+            f'{" ".join(command)} failed (exit {result.returncode})\n'
+            f'{result.output.strip()}'
+        )
     return result.output.strip()
 
 

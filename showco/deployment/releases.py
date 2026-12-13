@@ -167,6 +167,7 @@ def execute(
     run_command: update.RunCommand,
     output: TextIO,
     log: IO[str],
+    errors: IO[str],
     *,
     update_only: bool = False,
 ) -> bool:
@@ -236,17 +237,33 @@ def execute(
                 print(f'{name}: unchanged', file=output)
         except (OSError, ValueError) as error:
             failed.append(name)
-            print(f'\n{name}: {error}', file=log, flush=True)
-            print(f'{name}: failed (see release log)', file=output, flush=True)
+            report_failure(name, error, log, errors)
+            print(f'{name}: failed (see release errors)', file=output, flush=True)
     if blocked_projects:
         print('\nBlocked projects', file=output)
         for name, providers in blocked_projects.items():
             message = f'{name}: blocked by {", ".join(providers)}'
             print(message, file=output)
             print(message, file=log)
+            print(message, file=errors)
     if failed:
         print(f'Failed projects: {", ".join(failed)}', file=output)
     return not failed
+
+
+def report_failure(
+    project: str, error: BaseException, log: IO[str], errors: IO[str]
+) -> None:
+    message = str(error)
+    print(f'\n{project}: {message}', file=log, flush=True)
+    first, _, details = message.partition('\n')
+    print(f'\n{project}: {first}', file=errors)
+    diagnostics = dict.fromkeys(
+        line.strip() for line in details.splitlines() if DIAGNOSTIC.match(line.strip())
+    )
+    for line in list(diagnostics)[:6]:
+        print(f'  {line[:500]}', file=errors)
+    errors.flush()
 
 
 def confirm_release(
@@ -300,6 +317,12 @@ def project_version(directory: Path) -> str:
         raise ValueError(f'{directory}: expected a major.minor.patch project version')
     return version
 
+
+DIAGNOSTIC = re.compile(
+    r'^(?:(?:\d+\s+)?(?:error(?:\[[^\]]+\])?|fatal|[\w.]+(?:Error|Exception))\s*:'
+    r'|FAILED\s|E\s{2,}|thread .* panicked at |.* failed \(exit \d+\)$)',
+    re.IGNORECASE,
+)
 
 SUSPECTS = [
     'arpeg',

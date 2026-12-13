@@ -172,7 +172,7 @@ def test_release_dry_prints_versions_without_preparing_repos_or_pi(
 def test_release_planning_failure_is_saved_in_a_run_log(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    details = 'git fetch failed\nremote connection refused'
+    details = 'git fetch failed\nCounting objects: 15\nfatal: remote connection refused'
     with (
         mock.patch.object(Path, 'home', return_value=tmp_path),
         mock.patch.object(deploy.machine_role, 'require_provisioning_machine'),
@@ -180,12 +180,15 @@ def test_release_planning_failure_is_saved_in_a_run_log(
         pytest.raises(SystemExit, match='Release run failed. See') as error,
     ):
         deploy.main(['--release-only'])
-    [log] = (tmp_path / '.local/state/showco/releases').glob('*.log')
+    [report] = (tmp_path / '.local/state/showco/releases').glob('*/errors.txt')
+    log = report.with_name('commands.log')
     output = capsys.readouterr().out
-    assert str(log) in output
-    assert str(log) in str(error.value)
+    assert str(report) in output
+    assert str(report) in str(error.value)
     assert details in log.read_text()
     assert details not in output
+    assert 'fatal: remote connection refused' in report.read_text()
+    assert 'Counting objects' not in report.read_text()
 
 
 def test_release_continues_to_deployment_after_publishing() -> None:

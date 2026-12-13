@@ -83,10 +83,10 @@ pytest, Ruff and ty, plus Cargo checks and tests for Rust workspaces.
 Only changed manifests and locks are committed and pushed. The offline
 preview cannot predict newly available external versions.
 The release script builds packages for PyPI from the release tag.
-If a project fails, independent projects continue. The terminal names failed
-and blocked projects. Read the log path printed at the start and end of the run
-for full failure details. Logs are saved under `~/.local/state/showco/releases/`
-with a timestamp in each filename.
+If a project fails, independent projects continue. The terminal prints the
+path to a short `errors.txt` report at the start and end of the run. Open
+`commands.log` beside it for the full output of failed commands. Each run
+gets a timestamped directory under `~/.local/state/showco/releases/`.
 
 `release.py` publishes a patch for dependency changes alone and a minor
 release for other pending commits. Decide major versions and release
