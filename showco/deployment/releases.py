@@ -2,9 +2,14 @@
 
 import json
 import re
+from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from functools import cache
+from io import StringIO
 from pathlib import Path
 from shutil import which
 from subprocess import run
+from threading import Lock
 from typing import IO, TextIO
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -17,6 +22,11 @@ from . import dependency_pins, dependency_update, local_update, update
 from .dependency_update import git
 
 
+class RemoteRelease(BaseModel, frozen=True):
+    head: str
+    version: str | None
+
+
 class ReleasePlan(BaseModel, frozen=True):
     program: update.Program
     head: str
@@ -26,6 +36,7 @@ class ReleasePlan(BaseModel, frozen=True):
     review: list[str] = Field(default_factory=list)
     dependencies: list[str] = Field(default_factory=list)
     changes: list[str] = Field(default_factory=list)
+    remote: RemoteRelease | None = None
 
 
 def plan_releases(
@@ -35,47 +46,87 @@ def plan_releases(
     *,
     update_only: bool = False,
     synchronize: bool = False,
+    online: bool = False,
 ) -> list[ReleasePlan]:
     plans: dict[str, ReleasePlan] = {}
     providers = {}
     source_notes: dict[str, list[str]] = {}
-    checkout_errors: dict[str, str] = {}
+    inspections: dict[str, tuple[RemoteRelease | None, str]] = {}
 
-    if synchronize:
-        for name in selected:
-            program = update.Program(name=name, directory=root / name, service_names=[])
-            try:
-                head = git(program, ['rev-parse', 'HEAD'], run_command)
-                dependency_update.require_clean_main(
-                    program,
-                    head,
-                    run_command,
-                    release=not update_only,
-                    fast_forward=True,
-                )
-            except (OSError, ValueError) as error:
-                checkout_errors[name] = str(error)
+    def inspect(program: update.Program) -> tuple[RemoteRelease | None, str]:
+        try:
+            head = git(program, ['rev-parse', 'HEAD'], run_command)
+            remote = remote_release(program, run_command)
+            dependency_update.require_clean_main(
+                program,
+                head,
+                run_command,
+                release=not update_only,
+                remote_head=remote.head,
+                fast_forward=synchronize and program.name in selected,
+            )
+        except (OSError, ValueError) as error:
+            return None, str(error)
+        return remote, ''
+
+    def read_head(program: update.Program) -> tuple[str, str, bool]:
+        log = git(program, ['log', '-1', '--format=%H%x00%s'], run_command)
+        head, separator, subject = log.partition('\0')
+        if not separator:
+            raise ValueError(f'{program.name}: could not read the latest commit')
+        dependency_commit = subject == dependency_update.COMMIT
+        if dependency_commit and not update_only:
+            subject = git(
+                program,
+                [
+                    'log',
+                    '-1',
+                    '--format=%s',
+                    '--invert-grep',
+                    f'--grep=^{dependency_update.COMMIT}$',
+                ],
+                run_command,
+            )
+        return head, subject, dependency_commit
 
     def extra(directory: Path) -> list[str]:
         names = dependency_pins.providers(directory, [*SUSPECTS, *OPTIONAL_PROJECTS])
         providers[directory] = names
         return names
 
-    for program in local_update.dependency_programs(
-        selected, root, review=source_notes, extra_dependencies=extra
+    with ThreadPoolExecutor(max_workers=REPOSITORY_WORKERS) as pool:
+        if synchronize:
+            selected_programs = [
+                update.Program(name=n, directory=root / n, service_names=[])
+                for n in selected
+            ]
+            for program, result in zip(
+                selected_programs, pool.map(inspect, selected_programs), strict=True
+            ):
+                inspections[program.name] = result
+        programs = local_update.dependency_programs(
+            selected, root, review=source_notes, extra_dependencies=extra
+        )
+        if online or synchronize:
+            remaining = [p for p in programs if p.name not in inspections]
+            for program, result in zip(
+                remaining, pool.map(inspect, remaining), strict=True
+            ):
+                inspections[program.name] = result
+        heads = list(pool.map(read_head, programs))
+
+    for program, (head, subject, dependency_commit) in zip(
+        programs, heads, strict=True
     ):
         directory = program.directory
         version = project_version(directory)
         sources = local_update.github_sources(program, review={})
         deps = sorted(set(providers[directory]) | {s for s in sources.values() if s})
-        log = git(program, ['log', '-1', '--format=%H%x00%s'], run_command)
-        head, separator, subject = log.partition('\0')
-        if not separator:
-            raise ValueError(f'{program.name}: could not read the latest commit')
-        release_commit = subject == f'Release v{version}'
-        review = (
-            [checkout_errors[program.name]] if program.name in checkout_errors else []
-        )
+        release_commit = not dependency_commit and subject == f'Release v{version}'
+        remote, error = inspections.get(program.name, (None, ''))
+        review = [error] if error else []
+        if remote is not None and head != remote.head:
+            review.append('checkout changed during release planning')
         if 'rc' in version:
             review.append(
                 f'release candidate {version} needs an explicit version decision'
@@ -98,18 +149,7 @@ def plan_releases(
                     review.append(str(error))
         proposed = None
         if not update_only and not review:
-            if subject == dependency_update.COMMIT:
-                subject = git(
-                    program,
-                    [
-                        'log',
-                        '-1',
-                        '--format=%s',
-                        '--invert-grep',
-                        f'--grep=^{dependency_update.COMMIT}$',
-                    ],
-                    run_command,
-                )
+            if dependency_commit:
                 changes.append('pending dependency commit')
             if subject != f'Release v{version}':
                 proposed = bump(version, 'minor')
@@ -124,6 +164,7 @@ def plan_releases(
             review=review,
             dependencies=deps,
             changes=changes,
+            remote=remote,
         )
     return list(plans.values())
 
@@ -139,7 +180,7 @@ def preview(
             issues.extend(f'blocked by {n}' for n in sorted(providers))
         try:
             dependency_update.require_clean_main(
-                item.program, item.head, run_command, release=True, offline=True
+                item.program, item.head, run_command, release=True
             )
         except ValueError as error:
             issues.append(str(error))
@@ -173,79 +214,76 @@ def execute(
     script = None if update_only else which('release.py')
     if not update_only and not script:
         raise ValueError('release.py must be available on PATH')
-    failed: list[str] = []
+    output_lock = Lock()
+
+    def announce(message: str) -> None:
+        with output_lock:
+            print(message, file=output, flush=True)
+
+    @cache
+    def check_pypi(name: str, version: str) -> None:
+        verify_published(name, version)
+
+    def verify_packages(
+        previous: Path, candidate: Path, versions: dict[str, str]
+    ) -> None:
+        adopted = dependency_pins.pypi_versions(
+            candidate, versions
+        ) - dependency_pins.pypi_versions(previous, versions)
+        for name, version in sorted(adopted):
+            check_pypi(name, version)
+
+    failed: set[str] = set()
     blocked_projects: dict[str, list[str]] = {}
+    finished: set[str] = set()
     available: dict[str, str] = {}
+    pending = {p.program.name: p for p in plans}
     needed = {n for p in plans for n in p.dependencies}
-    for item in plans:
-        program = item.program
-        name = program.name
-        if blocked := [
-            n for n in item.dependencies if n in failed or n in blocked_projects
-        ]:
-            blocked_projects[name] = sorted(blocked)
-            continue
-        try:
-            if item.review:
-                raise ValueError(', '.join(item.review))
-            dependency_update.require_clean_main(
-                program, item.head, run_command, release=not update_only
-            )
-            if item.release_commit:
-                confirm_release(program, item.version, run_command)
-                available[name] = item.version
-            versions = {n: available[n] for n in item.dependencies}
-            if (
-                item.release_commit
-                and not update_only
-                and dependency_pins.release_dependencies_current(
-                    program.directory, versions
+    with ThreadPoolExecutor(max_workers=REPOSITORY_WORKERS) as pool:
+        running: dict[Future[str | None], tuple[str, StringIO]] = {}
+        while pending or running:
+            for name, item in list(pending.items()):
+                if not finished.issuperset(item.dependencies):
+                    continue
+                del pending[name]
+                if blocked := [
+                    n for n in item.dependencies if n in failed or n in blocked_projects
+                ]:
+                    blocked_projects[name] = blocked
+                    finished.add(name)
+                    continue
+                versions = {n: available[n] for n in item.dependencies}
+                progress = StringIO()
+                job = pool.submit(
+                    execute_project,
+                    item,
+                    versions,
+                    run_command,
+                    progress,
+                    script=script,
+                    needed=name in needed,
+                    check_pypi=check_pypi,
+                    verify_packages=verify_packages,
+                    announce=announce,
                 )
-            ):
-                print(f'{name}: already released, dependencies unchanged', file=output)
-                continue
-            updated = dependency_update.refresh(
-                program, item.head, versions, run_command, output
-            )
-            version = item.version
-            proposed = item.next_version or (
-                bump(version, 'patch') if updated else None
-            )
-            if script and proposed:
-                part = 'patch' if proposed == bump(version, 'patch') else 'minor'
-                print(
-                    f'Releasing {name} {version} -> {proposed}', file=output, flush=True
-                )
-                result = run(
-                    [script, part, '--publish'],
-                    cwd=program.directory,
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                )
-                if result.returncode:
-                    details = '\n'.join(
-                        s.strip()
-                        for s in (result.stdout, result.stderr)
-                        if s and s.strip()
-                    )
-                    message = f'release failed (exit {result.returncode})'
-                    raise ValueError(f'{message}\n{details}' if details else message)
-                version = project_version(program.directory)
-                if version != proposed:
-                    raise ValueError(f'release.py did not set version {proposed}')
-                confirm_release(program, version, run_command)
-                available[name] = version
-                print(f'{name}: released {version}', file=output)
-            elif update_only and name in needed and name not in available:
-                latest = latest_release(program, run_command)
-                verify_published(name, latest)
-                available[name] = latest
-            if not updated and not (script and proposed):
-                print(f'{name}: unchanged', file=output)
-        except (OSError, ValueError) as error:
-            failed.append(name)
-            report_failure(name, error, log, output)
+                running[job] = name, progress
+            if not running:
+                if pending:
+                    raise ValueError('release plan has unresolved dependencies')
+                break
+            done, _ = wait(running, return_when=FIRST_COMPLETED)
+            for job in done:
+                name, progress = running.pop(job)
+                with output_lock:
+                    output.write(progress.getvalue())
+                    output.flush()
+                    try:
+                        if (version := job.result()) is not None:
+                            available[name] = version
+                    except (OSError, ValueError) as error:
+                        failed.add(name)
+                        report_failure(name, error, log, output)
+                finished.add(name)
     if blocked_projects:
         print('\nBlocked projects', file=output)
         for name, providers in blocked_projects.items():
@@ -253,8 +291,87 @@ def execute(
             print(message, file=output)
             print(message, file=log)
     if failed:
-        print(f'Failed projects: {", ".join(failed)}', file=output)
+        print(f'Failed projects: {", ".join(sorted(failed))}', file=output)
     return not failed
+
+
+def execute_project(
+    item: ReleasePlan,
+    versions: dict[str, str],
+    run_command: update.RunCommand,
+    output: TextIO,
+    *,
+    script: str | None,
+    needed: bool,
+    check_pypi: Callable[[str, str], None],
+    verify_packages: Callable[[Path, Path, dict[str, str]], None],
+    announce: Callable[[str], None],
+) -> str | None:
+    program = item.program
+    name = program.name
+    if item.review:
+        raise ValueError(', '.join(item.review))
+    remote = item.remote
+    if remote is None:
+        raise ValueError('release execution requires a remote checkout check')
+    dependency_update.require_clean_main(
+        program,
+        item.head,
+        run_command,
+        release=script is not None,
+        remote_head=remote.head,
+    )
+    version = item.version
+    if item.release_commit:
+        require_release_tag(version, remote.version)
+        if script and dependency_pins.release_dependencies_current(
+            program.directory, versions
+        ):
+            print(f'{name}: already released, dependencies unchanged', file=output)
+            return version
+
+    updated = dependency_update.refresh(
+        program,
+        item.head,
+        versions,
+        run_command,
+        output,
+        remote_head=remote.head,
+        verify_packages=verify_packages,
+    )
+    proposed = item.next_version or (bump(version, 'patch') if updated else None)
+    if script and proposed:
+        part = 'patch' if proposed == bump(version, 'patch') else 'minor'
+        announce(f'Releasing {name} {version} -> {proposed}')
+        result = run(
+            [script, part, '--publish'],
+            cwd=program.directory,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode:
+            details = '\n'.join(
+                s.strip() for s in (result.stdout, result.stderr) if s and s.strip()
+            )
+            message = f'release failed (exit {result.returncode})'
+            raise ValueError(f'{message}\n{details}' if details else message)
+        version = project_version(program.directory)
+        if version != proposed:
+            raise ValueError(f'release.py did not set version {proposed}')
+        require_release_tag(version, remote_release(program, run_command).version)
+        check_pypi(name, version)
+        print(f'{name}: released {version}', file=output)
+        return version
+    if not updated:
+        print(f'{name}: unchanged', file=output)
+    if item.release_commit:
+        return version
+    if needed and not script:
+        if remote.version is None:
+            raise ValueError('no stable release tag')
+        return remote.version
+    return None
 
 
 def report_failure(
@@ -272,21 +389,28 @@ def report_failure(
     output.flush()
 
 
-def confirm_release(
-    program: update.Program, version: str, run_command: update.RunCommand
-) -> None:
-    latest = latest_release(program, run_command)
+def remote_release(
+    program: update.Program, run_command: update.RunCommand
+) -> RemoteRelease:
+    lines = git(
+        program,
+        ['ls-remote', '--refs', 'origin', 'refs/heads/main', 'refs/tags/v*'],
+        run_command,
+    )
+    branch = re.search(r'^([0-9a-f]+)\s+refs/heads/main$', lines, re.MULTILINE)
+    if branch is None:
+        raise ValueError('origin has no main branch')
+    versions = re.findall(r'refs/tags/v(\d+\.\d+\.\d+)$', lines, re.MULTILINE)
+    return RemoteRelease(
+        head=branch[1], version=max(versions, key=Version) if versions else None
+    )
+
+
+def require_release_tag(version: str, latest: str | None) -> None:
+    if latest is None:
+        raise ValueError('no stable release tag')
     if latest != version:
         raise ValueError(f'expected tag v{version}, found v{latest}')
-    verify_published(program.name, version)
-
-
-def latest_release(program: update.Program, run_command: update.RunCommand) -> str:
-    lines = git(program, ['ls-remote', '--tags', '--refs', 'origin'], run_command)
-    versions = re.findall(r'refs/tags/v(\d+\.\d+\.\d+)$', lines, re.MULTILINE)
-    if not versions:
-        raise ValueError('no stable release tag')
-    return max(versions, key=Version)
 
 
 def verify_published(name: str, version: str) -> None:
@@ -324,6 +448,7 @@ def project_version(directory: Path) -> str:
     return version
 
 
+REPOSITORY_WORKERS = 8
 DIAGNOSTIC = re.compile(
     r'^(?:(?:\d+\s+)?(?:error(?:\[[^\]]+\])?|fatal|[\w.]+(?:Error|Exception))\s*:'
     r'|FAILED\s|E\s{2,}|thread .* panicked at |.* failed \(exit \d+\)$)',

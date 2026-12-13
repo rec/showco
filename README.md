@@ -71,8 +71,10 @@ and its dependencies by themselves, run `showco deploy --release-only tuney`.
 Omit `--suspects` and repository names for the default deployment set.
 Use `--push` or `--sync` separately if you intend to publish local history.
 
-For each provider showCo checks the stable `vX.Y.Z` tag on origin and
-looks for a file for that exact version on PyPI that hasn't been yanked.
+showCo checks remote `main` and stable `vX.Y.Z` tags together. Independent
+projects can proceed in parallel. Consumers wait for their providers.
+showCo checks PyPI after publishing and before committing a dependency
+update that adopts an internal version from PyPI.
 Consumer requirements get that minimum version in their existing dependency
 groups. Internal Python Git sources, overrides, sibling paths and Rust Git
 dependencies move to release tags. A release outside a declared range
@@ -97,7 +99,8 @@ update run overwrites that file.
 release for other pending commits. Decide major versions and release
 candidates separately. An unsuccessful project blocks its consumers.
 Independent projects continue. Check the errors, fix the cause and rerun.
-If a Git tag exists without its PyPI files, finish that publication first.
+If publication or a dependency update reports missing PyPI files, finish
+publishing that version and rerun.
 
 ### Reports and provisioning
 

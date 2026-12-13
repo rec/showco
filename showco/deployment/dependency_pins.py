@@ -212,6 +212,16 @@ def lock_versions(path: Path) -> dict[str, str]:
     return versions
 
 
+def pypi_versions(path: Path, versions: dict[str, str]) -> set[tuple[str, str]]:
+    return {
+        (p['name'], p['version'])
+        for p in tomllib.loads(path.read_text()).get('package', [])
+        if p['name'] in versions
+        and urlsplit(p.get('source', {}).get('registry', '')).hostname
+        in {'pypi.org', 'pypi.python.org'}
+    }
+
+
 def resolved_pin(resolved: dict[str, str], name: str) -> str:
     if not (version := resolved.get(name)):
         raise ValueError(f'no unique resolved version for {name}')

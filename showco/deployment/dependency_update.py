@@ -1,6 +1,7 @@
 """Resolve and check a project in a private local clone before committing pins."""
 
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TextIO
@@ -14,6 +15,9 @@ def refresh(
     versions: dict[str, str],
     run_command: update.RunCommand,
     output: TextIO,
+    *,
+    remote_head: str,
+    verify_packages: Callable[[Path, Path, dict[str, str]], None],
 ) -> bool:
     directory = program.directory
     with TemporaryDirectory() as temp:
@@ -34,6 +38,7 @@ def refresh(
         ]
         if not changed:
             return False
+        verify_packages(directory / 'uv.lock', clone / 'uv.lock', versions)
         print(f'{program.name}: checking {", ".join(changed)}', file=output)
         expected = {p: (clone / p).read_bytes() for p in changed}
         check(candidate, run_command)
@@ -44,7 +49,9 @@ def refresh(
             raise ValueError('checks changed unexpected files')
         if any((clone / p).read_bytes() != content for p, content in expected.items()):
             raise ValueError('checks changed generated dependency files')
-        require_clean_main(program, head, run_command, release=False)
+        require_clean_main(
+            program, head, run_command, release=False, remote_head=remote_head
+        )
         git(program, ['ls-files', '--error-unmatch', '--', *changed], run_command)
         for path, content in expected.items():
             (directory / path).write_bytes(content)
@@ -66,7 +73,7 @@ def require_clean_main(
     run_command: update.RunCommand,
     *,
     release: bool,
-    offline: bool = False,
+    remote_head: str | None = None,
     fast_forward: bool = False,
 ) -> None:
     if git(program, ['branch', '--show-current'], run_command) != 'main':
@@ -80,14 +87,16 @@ def require_clean_main(
     status = ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=no']
     if changes := git(program, status, run_command):
         raise ValueError(f'requires a clean tracked working tree\n{changes}')
-    if not offline:
-        git(program, ['fetch', 'origin', 'main'], run_command)
-    ref = 'origin/main' if offline else 'FETCH_HEAD'
-    current, remote = git(program, ['rev-parse', 'HEAD', ref], run_command).splitlines()
+    current = git(program, ['rev-parse', 'HEAD'], run_command)
     if current != head:
         raise ValueError('checkout changed during dependency update')
+    remote = remote_head or git(program, ['rev-parse', 'origin/main'], run_command)
     if current == remote:
         return
+    if fast_forward:
+        git(program, ['fetch', '--no-tags', 'origin', 'main'], run_command)
+        if git(program, ['rev-parse', 'FETCH_HEAD'], run_command) != remote:
+            raise ValueError('origin/main changed during synchronization')
     ahead, behind = map(
         int,
         git(
@@ -96,7 +105,7 @@ def require_clean_main(
             run_command,
         ).split(),
     )
-    if not ahead and fast_forward and not offline:
+    if not ahead and fast_forward:
         git(
             program,
             ['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', remote],

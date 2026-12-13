@@ -324,6 +324,7 @@ def prepare_releases(options: provision.DeployOptions, selected: list[str]) -> i
                     run_command,
                     update_only=options.update_only,
                     synchronize=options.suspects,
+                    online=True,
                 )
                 ok = releases.execute(
                     plans,

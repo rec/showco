@@ -2,12 +2,14 @@
 
 import json
 import os
+import re
 import subprocess
 import tomllib
 from collections.abc import Sequence
 from io import BytesIO, StringIO
 from pathlib import Path
 from subprocess import CompletedProcess
+from threading import Barrier
 from unittest import mock
 
 import pytest
@@ -25,7 +27,9 @@ def git(directory: Path, *args: str) -> str:
     return subprocess.check_output(['git', *args], cwd=directory, text=True).strip()
 
 
-def repository(root: Path, name: str, dependency: str = '') -> Path:
+def repository(
+    root: Path, name: str, dependency: str = '', *, git_source: bool = True
+) -> Path:
     directory = root / name
     directory.mkdir()
     remote = root / (name + '.git')
@@ -37,15 +41,18 @@ def repository(root: Path, name: str, dependency: str = '') -> Path:
     git(directory, 'remote', 'add', 'origin', str(remote))
     manifest = f'[project]\nname = "{name}"\nversion = "1.2.3"\n'
     if dependency:
-        manifest += (
-            f'dependencies = ["{dependency}>=1.0"] # keep this\n'
-            f'[tool.uv.sources]\n{dependency} = {{ path = "../{dependency}" }}\n'
-        )
+        manifest += f'dependencies = ["{dependency}>=1.0"] # keep this\n'
+        if git_source:
+            manifest += (
+                f'[tool.uv.sources]\n{dependency} = {{ path = "../{dependency}" }}\n'
+            )
     (directory / 'pyproject.toml').write_text(manifest)
     (directory / 'uv.lock').write_text('version = 1\n')
     git(directory, 'add', 'pyproject.toml', 'uv.lock')
     git(directory, 'commit', '-m', 'Release v1.2.3')
     git(directory, 'push', '-u', 'origin', 'main')
+    git(directory, 'tag', 'v1.2.3')
+    git(directory, 'push', 'origin', 'v1.2.3')
     return directory
 
 
@@ -54,20 +61,28 @@ class Pipeline:
         self.root = root
         self.commands: list[list[str]] = []
         self.published: list[tuple[str, str]] = []
+        self.package_checks: list[tuple[str, str]] = []
         self.broken = ''
         self.unavailable = ''
         self.failed_release = ''
         self.output = StringIO()
         self.log = StringIO()
 
-    def execute(self, *projects: str, update_only: bool = False) -> bool:
+    def execute(
+        self, *projects: str, update_only: bool = False, synchronize: bool = False
+    ) -> bool:
         with (
             mock.patch.object(releases, 'which', return_value='/fake/release.py'),
             mock.patch.object(releases, 'run', self.publish),
             mock.patch.object(releases, 'urlopen', self.package),
         ):
             plans = releases.plan_releases(
-                list(projects), self.root, self.command, update_only=update_only
+                list(projects),
+                self.root,
+                self.command,
+                update_only=update_only,
+                synchronize=synchronize,
+                online=True,
             )
             return releases.execute(
                 plans,
@@ -80,13 +95,6 @@ class Pipeline:
     def command(self, args: Sequence[str]) -> CompletedProcess[str]:
         command = list(args)
         self.commands.append(command)
-        if 'ls-remote' in command:
-            name = Path(command[2]).name
-            version = next(
-                (v for n, v in reversed(self.published) if n == name), '1.2.3'
-            )
-            tags = f'abc refs/tags/v{version}\nxyz refs/tags/v9.0.0rc1\n'
-            return CompletedProcess(command, 0, tags, '')
         if command[0] == 'git':
             return subprocess.run(command, text=True, capture_output=True, check=False)
         assert command[0] == 'uv'
@@ -103,6 +111,15 @@ class Pipeline:
                 lock += (
                     f'[[package]]\nname = "{name}"\nversion = "{source["tag"][1:]}"\n'
                 )
+            sources = data.get('tool', {}).get('uv', {}).get('sources', {})
+            for requirement in data['project'].get('dependencies', []):
+                if (
+                    pin := re.fullmatch(r'([\w-]+)>=(\d+\.\d+\.\d+)', requirement)
+                ) and pin[1] not in sources:
+                    lock += (
+                        f'[[package]]\nname = "{pin[1]}"\nversion = "{pin[2]}"\n'
+                        'source = { registry = "https://pypi.org/simple" }\n'
+                    )
             (path / 'uv.lock').write_text(lock)
         return CompletedProcess(command, 0, '', '')
 
@@ -128,17 +145,15 @@ class Pipeline:
             path.read_text().replace(f'version = "{old}"', f'version = "{version}"')
         )
         git(cwd, 'commit', '-am', f'Release v{version}')
-        git(cwd, 'push', 'origin', 'main')
+        git(cwd, 'tag', f'v{version}')
+        git(cwd, 'push', 'origin', 'main', f'v{version}')
         self.published.append((cwd.name, version))
         return CompletedProcess(args, 0, 'successful publisher output\n', '')
 
     def package(self, url: str, *, timeout: int) -> BytesIO:
         name, version = url.split('/')[-3:-1]
-        files = (
-            []
-            if name == self.unavailable and version != '1.2.3'
-            else [{'yanked': False}]
-        )
+        self.package_checks.append((name, version))
+        files = [] if name == self.unavailable else [{'yanked': False}]
         return BytesIO(
             json.dumps({'info': {'version': version}, 'urls': files}).encode()
         )
@@ -164,14 +179,28 @@ def test_release_propagates_then_reaches_a_fixed_point(tmp_path: Path) -> None:
         'tag': 'v1.3.0',
     }
     pipeline.commands.clear()
-    assert pipeline.execute('recs'), pipeline.output.getvalue()
+    pipeline.package_checks.clear()
+    assert pipeline.execute('reccy', 'recs', 'ufor', synchronize=True), (
+        pipeline.output.getvalue()
+    )
     assert len(pipeline.published) == 3
     assert not any('commit' in c or 'push' in c for c in pipeline.commands)
     assert not any('clone' in c or c[0] in ('uv', 'cargo') for c in pipeline.commands)
     assert (
         'recs: already released, dependencies unchanged' in pipeline.output.getvalue()
     )
-    assert any('ls-remote' in c for c in pipeline.commands)
+    assert sorted(Path(c[2]).name for c in pipeline.commands if 'ls-remote' in c) == [
+        'reccy',
+        'recs',
+        'ufor',
+    ]
+    assert all(
+        c[-2:] == ['refs/heads/main', 'refs/tags/v*']
+        for c in pipeline.commands
+        if 'ls-remote' in c
+    )
+    assert not any('fetch' in c for c in pipeline.commands)
+    assert not pipeline.package_checks
 
 
 def test_update_only_tests_and_pushes_just_dependency_files(tmp_path: Path) -> None:
@@ -193,6 +222,64 @@ def test_update_only_tests_and_pushes_just_dependency_files(tmp_path: Path) -> N
     assert any('ty' in c for c in pipeline.commands)
     assert pipeline.execute('ufor', update_only=True)
     assert git(consumer, 'rev-list', '--count', 'HEAD') == '2'
+
+
+def test_new_pypi_dependency_is_verified_before_consumer_commit(tmp_path: Path) -> None:
+    repository(tmp_path, 'reccy')
+    consumer = repository(tmp_path, 'ufor', 'reccy', git_source=False)
+    manifest = consumer / 'pyproject.toml'
+    original = manifest.read_bytes()
+    pipeline = Pipeline(tmp_path)
+    pipeline.unavailable = 'reccy'
+    assert not pipeline.execute('ufor')
+    assert pipeline.package_checks == [('reccy', '1.2.3')]
+    assert (
+        'ufor: incomplete release of reccy 1.2.3 on PyPI' in pipeline.output.getvalue()
+    )
+    assert manifest.read_bytes() == original
+    assert not pipeline.published
+
+    pipeline.unavailable = ''
+    pipeline.package_checks.clear()
+    assert pipeline.execute('ufor')
+    assert pipeline.package_checks == [('reccy', '1.2.3'), ('ufor', '1.2.4')]
+
+
+def test_independent_remote_checks_overlap(tmp_path: Path) -> None:
+    for name in ('reccy', 'ufor'):
+        repository(tmp_path, name)
+    pipeline = Pipeline(tmp_path)
+    both_remote_checks = Barrier(2, timeout=5)
+
+    def command(args: Sequence[str]) -> CompletedProcess[str]:
+        if 'ls-remote' in args:
+            both_remote_checks.wait()
+        return pipeline.command(args)
+
+    plans = releases.plan_releases(
+        ['reccy', 'ufor'], tmp_path, command, synchronize=True
+    )
+    assert all(p.remote and not p.review for p in plans)
+    assert not any('fetch' in c for c in pipeline.commands)
+
+
+def test_independent_releases_run_concurrently(tmp_path: Path) -> None:
+    for name in ('reccy', 'ufor'):
+        directory = repository(tmp_path, name)
+        git(directory, 'commit', '--allow-empty', '-m', 'New API')
+        git(directory, 'push', 'origin', 'main')
+    pipeline = Pipeline(tmp_path)
+    both_publishers = Barrier(2, timeout=5)
+    publish = pipeline.publish
+
+    def publish_together(args: list[str], **kwargs: object) -> CompletedProcess[str]:
+        both_publishers.wait()
+        return publish(args, **kwargs)
+
+    with mock.patch.object(pipeline, 'publish', side_effect=publish_together):
+        assert pipeline.execute('reccy', 'ufor')
+    assert sorted(pipeline.published) == [('reccy', '1.3.0'), ('ufor', '1.3.0')]
+    assert sorted(pipeline.package_checks) == sorted(pipeline.published)
 
 
 def test_released_input_check_detects_stale_python_and_rust_locks(
@@ -259,6 +346,8 @@ def test_synchronize_before_planning(tmp_path: Path, local_commit: bool) -> None
         assert plan.version == '1.2.4'
         assert plan.release_commit
     assert local_media.read_text() == 'personal media'
+    assert sum('ls-remote' in c for c in pipeline.commands) == 1
+    assert sum('fetch' in c for c in pipeline.commands) == 1
 
 
 @pytest.mark.parametrize('failure', ['tests', 'pypi', 'dirty', 'ahead', 'release'])
@@ -309,7 +398,7 @@ def test_failure_leaves_consumer_alone_and_continues_elsewhere(
         assert (provider / 'uv.lock').read_bytes() == before
         assert git(provider, 'rev-list', '--count', 'origin/main') == '1'
     else:
-        assert not pipeline.execute('recs')
+        assert pipeline.execute('recs')
         assert pipeline.published.count(('ufor', '1.2.4')) == 1
 
 
