@@ -169,6 +169,11 @@ def test_release_propagates_then_reaches_a_fixed_point(tmp_path: Path) -> None:
     assert pipeline.execute('recs'), pipeline.output.getvalue()
     assert len(pipeline.published) == 3
     assert not any('commit' in c or 'push' in c for c in pipeline.commands)
+    assert not any('clone' in c or c[0] in ('uv', 'cargo') for c in pipeline.commands)
+    assert (
+        'recs: already released, dependencies unchanged' in pipeline.output.getvalue()
+    )
+    assert any('ls-remote' in c for c in pipeline.commands)
 
 
 def test_update_only_tests_and_pushes_just_dependency_files(tmp_path: Path) -> None:
@@ -190,6 +195,32 @@ def test_update_only_tests_and_pushes_just_dependency_files(tmp_path: Path) -> N
     assert any('ty' in c for c in pipeline.commands)
     assert pipeline.execute('ufor', update_only=True)
     assert git(consumer, 'rev-list', '--count', 'HEAD') == '2'
+
+
+def test_released_input_check_detects_stale_python_and_rust_locks(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / 'pyproject.toml').write_text(
+        '[project]\nname = "arpeg"\ndependencies = ["middy>=1.2.3"]\n'
+    )
+    (tmp_path / 'Cargo.toml').write_text(
+        '[dependencies]\nmiddy-pitch = { git = "https://github.com/rec/middy", '
+        'tag = "v1.2.3" }\n'
+    )
+    python_lock = tmp_path / 'uv.lock'
+    python_lock.write_text('[[package]]\nname = "middy"\nversion = "1.2.2"\n')
+    cargo_lock = tmp_path / 'Cargo.lock'
+    cargo_lock.write_text(
+        '[[package]]\nname = "arpeg-core"\nversion = "0.1.0"\n'
+        '[[package]]\nname = "middy-pitch"\nversion = "0.1.0"\n'
+        'source = "git+https://github.com/rec/middy?tag=v1.2.2#abc"\n'
+    )
+    versions = {'middy': '1.2.3'}
+    assert not dependency_pins.release_dependencies_current(tmp_path, versions)
+    python_lock.write_text(python_lock.read_text().replace('1.2.2', '1.2.3'))
+    assert not dependency_pins.release_dependencies_current(tmp_path, versions)
+    cargo_lock.write_text(cargo_lock.read_text().replace('v1.2.2', 'v1.2.3'))
+    assert dependency_pins.release_dependencies_current(tmp_path, versions)
 
 
 @pytest.mark.parametrize('local_commit', [False, True])

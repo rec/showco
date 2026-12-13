@@ -196,6 +196,15 @@ def execute(
                 confirm_release(program, item.version, run_command)
                 available[name] = item.version
             versions = {n: available[n] for n in item.dependencies}
+            if (
+                item.release_commit
+                and not update_only
+                and dependency_pins.release_dependencies_current(
+                    program.directory, versions
+                )
+            ):
+                print(f'{name}: already released, dependencies unchanged', file=output)
+                continue
             updated = dependency_update.refresh(
                 program, item.head, versions, run_command, output
             )

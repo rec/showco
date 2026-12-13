@@ -77,8 +77,11 @@ dependencies move to release tags. A release outside a declared range
 blocks the consumer. With `--update-only`, a provider may need a release
 before a consumer can update.
 
-showCo resolves external dependencies with uv and Cargo in a temporary
-clone. It updates exact package pins and checks changed projects with
+Release runs skip dependency resolution for a published checkout whose
+manifests and locks already match the selected internal releases. Use
+`--update-only` to look for newer external dependencies on those checkouts.
+When a refresh is needed, showCo resolves dependencies with uv and Cargo in a
+temporary clone. It updates exact package pins and checks changed projects with
 pytest, Ruff and ty, plus Cargo checks and tests for Rust workspaces.
 Only changed manifests and locks are committed and pushed. The offline
 preview cannot predict newly available external versions.

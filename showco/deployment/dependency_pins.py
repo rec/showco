@@ -4,6 +4,7 @@ import tomllib
 from collections.abc import Iterator
 from pathlib import Path
 from typing import cast
+from urllib.parse import parse_qs, urlsplit
 
 import tomlkit
 from packaging.requirements import Requirement
@@ -45,6 +46,39 @@ def providers(directory: Path, suspects: list[str]) -> list[str]:
                     if owner == 'rec':
                         names.add(repo)
     return sorted(names.intersection(suspects))
+
+
+def release_dependencies_current(directory: Path, versions: dict[str, str]) -> bool:
+    """Compare released inputs with the internal releases selected for this run."""
+    paths = manifests(directory)
+    if any(update_manifest(p, versions) != p.read_text() for p in paths):
+        return False
+    locks = [directory / 'uv.lock']
+    if len(paths) > 1:
+        locks.append(directory / 'Cargo.lock')
+    for path in locks:
+        if not path.is_file():
+            return False
+        for package in tomllib.loads(path.read_text()).get('package', []):
+            if path.name == 'uv.lock':
+                if (version := versions.get(package['name'])) and (
+                    package['version'] != version
+                ):
+                    return False
+                url = package.get('source', {}).get('git', '')
+            else:
+                source = package.get('source', '')
+                url = source.removeprefix('git+') if source.startswith('git+') else ''
+            if not url:
+                continue
+            parsed = urlsplit(url)
+            owner, _, repo = parsed.path.strip('/').partition('/')
+            if parsed.hostname == 'github.com' and owner == 'rec':
+                if (version := versions.get(repo.removesuffix('.git'))) and (
+                    parse_qs(parsed.query).get('tag') != [f'v{version}']
+                ):
+                    return False
+    return True
 
 
 def update_manifest(path: Path, versions: dict[str, str]) -> str:
