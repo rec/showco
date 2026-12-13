@@ -87,7 +87,8 @@ def test_suspects_preview_orders_all_projects_and_explains_blockers(
         assert deploy.main(['--suspects', '--release-dry']) == 0
         output = capsys.readouterr().out
         names = [s.split(':')[0] for s in output.splitlines() if not s.startswith(' ')]
-        assert len(set(names)) == len(names) == 17
+        assert len(set(names)) == len(names) == 16
+        assert 'cntrl' not in names
         assert 'slyde' not in names
         assert names.index('reccy') < names.index('baccy')
         assert names.index('ufor') < names.index('baccy')
@@ -103,6 +104,25 @@ def test_suspects_preview_orders_all_projects_and_explains_blockers(
 def test_suspects_never_selects_a_deployment(args: list[str]) -> None:
     with pytest.raises(SystemExit, match='use --suspects'):
         deploy.main(['--suspects', *args])
+
+
+@pytest.mark.parametrize('flag', ['--release-only', '--release-dry', '--update-only'])
+def test_cntrl_can_be_selected_for_local_release_commands(flag: str) -> None:
+    with (
+        mock.patch.object(deploy.machine_role, 'require_provisioning_machine'),
+        mock.patch.object(deploy, 'prepare_releases', return_value=0) as prepare,
+    ):
+        assert deploy.main([flag, 'cntrl']) == 0
+    assert prepare.call_args.args[1] == ['cntrl']
+
+
+def test_explicit_cntrl_release_resolves_its_dependencies(tmp_path: Path) -> None:
+    project(tmp_path, 'reccy', {})
+    project(tmp_path, 'middy', {'reccy': 'release'})
+    project(tmp_path, 'cntrl', {'reccy': 'release', 'middy': 'release'})
+    with mock.patch.object(releases, 'git', return_value='head\0Release v1.2.3'):
+        plans = releases.plan_releases(['cntrl'], tmp_path, mock.Mock())
+    assert [p.program.name for p in plans] == ['reccy', 'middy', 'cntrl']
 
 
 @pytest.mark.parametrize('revision', ['main', '1234567'])

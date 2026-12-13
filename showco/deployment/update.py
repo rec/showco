@@ -102,17 +102,23 @@ def showco_revision_step(
     return run_step('showco', 'web UI revision', ['sh', '-c', command], run_command)
 
 
-def selected_repositories(arguments: list[str]) -> list[str]:
+def selected_repositories(
+    arguments: list[str], *, additional: Sequence[str] = ()
+) -> list[str]:
     if not arguments:
         return list(REPOSITORY_NAMES)
-    invalid = [a for a in arguments if a not in REPOSITORY_NAMES]
+    allowed = [*REPOSITORY_NAMES, *additional]
+    invalid = [a for a in arguments if a not in allowed]
     if invalid:
         sys.exit(
             'ERROR: unknown update target(s): '
             + ', '.join(invalid)
-            + f'\nExpected one of: {", ".join(REPOSITORY_NAMES)}'
+            + f'\nExpected one of: {", ".join(allowed)}'
         )
-    return expand_repository_selection(arguments)
+    deployment = expand_repository_selection(
+        [a for a in arguments if a in REPOSITORY_NAMES]
+    )
+    return deployment + [n for n in additional if n in arguments]
 
 
 def expand_repository_selection(selected: list[str]) -> list[str]:

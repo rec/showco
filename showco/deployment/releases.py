@@ -57,7 +57,7 @@ def plan_releases(
                 checkout_errors[name] = str(error)
 
     def extra(directory: Path) -> list[str]:
-        names = dependency_pins.providers(directory, SUSPECTS)
+        names = dependency_pins.providers(directory, [*SUSPECTS, *ADDITIONAL_PROJECTS])
         providers[directory] = names
         return names
 
@@ -336,7 +336,6 @@ DIAGNOSTIC = re.compile(
 SUSPECTS = [
     'arpeg',
     'baccy',
-    'cntrl',
     'dvice',
     'enge',
     'envelfo',
@@ -352,3 +351,5 @@ SUSPECTS = [
     'tuney',
     'ufor',
 ]
+
+ADDITIONAL_PROJECTS = ('cntrl',)

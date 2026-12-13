@@ -36,7 +36,9 @@ def run(options: provision.DeployOptions) -> int:
         selected = (
             releases.SUSPECTS
             if options.suspects
-            else update.selected_repositories(options.repositories or [])
+            else update.selected_repositories(
+                options.repositories or [], additional=releases.ADDITIONAL_PROJECTS
+            )
         )
         return prepare_releases(options, selected)
     if options.suspects and (
@@ -47,7 +49,14 @@ def run(options: provision.DeployOptions) -> int:
             'ERROR: use --suspects with --update-only, --release-dry or --release-only '
             'and no repository names'
         )
-    selected = update.selected_repositories(options.repositories or [])
+    additional = (
+        releases.ADDITIONAL_PROJECTS
+        if options.release_only or options.release_dry
+        else ()
+    )
+    selected = update.selected_repositories(
+        options.repositories or [], additional=additional
+    )
     split = options.no_media or options.media_only
     if options.no_media and options.media_only:
         sys.exit('ERROR: choose either --no-media or --media-only')

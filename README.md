@@ -64,9 +64,10 @@ files such as local media can stay in the checkout.
 | `showco deploy --release-only --suspects` | Update and release each project before moving on to its consumers. |
 | `showco deploy --release` | Release the deployment projects and their dependencies, then deploy after all succeed. |
 
-`--suspects` selects 17 projects, excluding slyde from previews, dependency
-updates and releases. Omit it for the deployment set or
-supply deployment repository names instead. Use `--push` or `--sync`
+`--suspects` selects 16 projects and leaves out cntrl and slyde. To release cntrl
+and its dependencies, run `showco deploy --release-only cntrl`. You can also
+select cntrl for `--release-dry` and `--update-only`. Omit `--suspects` and
+repository names for the default deployment set. Use `--push` or `--sync`
 separately if you intend to publish local history.
 
 For each provider showCo checks the stable `vX.Y.Z` tag on origin and
