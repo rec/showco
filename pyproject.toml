@@ -1,6 +1,6 @@
 [project]
 name = "showco"
-version = "0.4.0"
+version = "0.5.0"
 description = "🎪 Local show control for recs, lyte and streamo 🎪"
 requires-python = ">=3.13"
 classifiers = [
