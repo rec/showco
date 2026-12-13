@@ -72,7 +72,11 @@ class DeployOptions(BaseModel, frozen=True):
     )
     suspects: bool = Field(
         default=False,
-        description='Update or release all suspects except slyde',
+        description='Select the default Suspects projects for update or release',
+    )
+    include_optional: bool = Field(
+        default=False,
+        description='Include optional projects with --suspects',
     )
     repositories: Annotated[list[str] | None, tyro.conf.Positional] = None
     push: bool = False

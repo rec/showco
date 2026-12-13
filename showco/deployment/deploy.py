@@ -25,18 +25,24 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def run(options: provision.DeployOptions) -> int:
+    suspects = releases.SUSPECTS
+    if options.include_optional:
+        if not options.suspects:
+            sys.exit('ERROR: --include-optional requires --suspects')
+        suspects = [*suspects, *releases.OPTIONAL_PROJECTS]
     if options.update_only:
         extra = options.model_dump(
-            exclude_defaults=True, exclude={'update_only', 'suspects', 'repositories'}
+            exclude_defaults=True,
+            exclude={'update_only', 'suspects', 'include_optional', 'repositories'},
         )
         if extra or (options.suspects and options.repositories is not None):
             sys.exit('ERROR: use --update-only alone, with --suspects or with names')
         machine_role.require_provisioning_machine('showco deploy --update-only')
         selected = (
-            releases.SUSPECTS
+            suspects
             if options.suspects
             else update.selected_repositories(
-                options.repositories or [], additional=releases.ADDITIONAL_PROJECTS
+                options.repositories or [], additional=releases.OPTIONAL_PROJECTS
             )
         )
         return prepare_releases(options, selected)
@@ -49,7 +55,7 @@ def run(options: provision.DeployOptions) -> int:
             'and no repository names'
         )
     additional = (
-        releases.ADDITIONAL_PROJECTS
+        releases.OPTIONAL_PROJECTS
         if options.release_only or options.release_dry
         else ()
     )
@@ -159,7 +165,7 @@ def run(options: provision.DeployOptions) -> int:
     release_selection = selected if update_requested else update.REPOSITORY_NAMES
     if options.release_only or options.release_dry:
         return prepare_releases(
-            options, releases.SUSPECTS if options.suspects else release_selection
+            options, suspects if options.suspects else release_selection
         )
     if options.push or options.sync:
         local_root = provision.local_checkout_directory()

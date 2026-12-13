@@ -6,8 +6,9 @@ import pytest
 from showco.deployment import deploy, local_update, releases
 
 
-def test_update_only_uses_all_suspects_without_provisioning(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize('include_optional', [False, True])
+def test_update_only_uses_selected_suspects_without_provisioning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], include_optional: bool
 ) -> None:
     with (
         mock.patch.object(Path, 'home', return_value=tmp_path),
@@ -20,8 +21,13 @@ def test_update_only_uses_all_suspects_without_provisioning(
         mock.patch.object(deploy.provision, 'resolved_config') as config,
         mock.patch.object(releases, 'execute', return_value=False) as publish,
     ):
-        assert deploy.main(['--update-only', '--suspects']) == 1
-        assert refresh.call_args.args[:2] == (releases.SUSPECTS, tmp_path)
+        args = ['--update-only', '--suspects']
+        expected = releases.SUSPECTS
+        if include_optional:
+            args.append('--include-optional')
+            expected = [*expected, 'cntrl', 'tuney']
+        assert deploy.main(args) == 1
+        assert refresh.call_args.args[:2] == (expected, tmp_path)
         prepare.assert_not_called()
         config.assert_not_called()
         assert refresh.call_args.kwargs['update_only']

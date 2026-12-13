@@ -61,10 +61,11 @@ def test_release_plan_propagates_new_and_pending_releases_in_dependency_order(
     ]
 
 
-def test_suspects_preview_orders_all_projects_and_explains_blockers(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize('include_optional', [False, True])
+def test_suspects_preview_orders_selected_projects_and_explains_blockers(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], include_optional: bool
 ) -> None:
-    for name in releases.SUSPECTS:
+    for name in [*releases.SUSPECTS, 'cntrl', 'tuney']:
         project(tmp_path, name, {})
     (tmp_path / 'safaz' / 'pyproject.toml').write_text(
         '[project]\nname = "safaz"\nversion = "0.3.0rc1"\n'
@@ -84,11 +85,15 @@ def test_suspects_preview_orders_all_projects_and_explains_blockers(
         mock.patch.object(local_update, 'prepare_local_repositories') as prepare,
         mock.patch.object(releases, 'run') as publisher,
     ):
-        assert deploy.main(['--suspects', '--release-dry']) == 0
+        args = ['--suspects', '--release-dry']
+        if include_optional:
+            args.append('--include-optional')
+        assert deploy.main(args) == 0
         output = capsys.readouterr().out
         names = [s.split(':')[0] for s in output.splitlines() if not s.startswith(' ')]
-        assert len(set(names)) == len(names) == 16
-        assert 'cntrl' not in names
+        assert len(set(names)) == len(names) == (17 if include_optional else 15)
+        assert ('cntrl' in names) == include_optional
+        assert ('tuney' in names) == include_optional
         assert 'slyde' not in names
         assert names.index('reccy') < names.index('baccy')
         assert names.index('ufor') < names.index('baccy')
@@ -107,13 +112,28 @@ def test_suspects_never_selects_a_deployment(args: list[str]) -> None:
 
 
 @pytest.mark.parametrize('flag', ['--release-only', '--release-dry', '--update-only'])
-def test_cntrl_can_be_selected_for_local_release_commands(flag: str) -> None:
+@pytest.mark.parametrize('name', ['cntrl', 'tuney'])
+def test_optional_projects_can_be_selected_by_name(flag: str, name: str) -> None:
     with (
         mock.patch.object(deploy.machine_role, 'require_provisioning_machine'),
         mock.patch.object(deploy, 'prepare_releases', return_value=0) as prepare,
     ):
-        assert deploy.main([flag, 'cntrl']) == 0
-    assert prepare.call_args.args[1] == ['cntrl']
+        assert deploy.main([flag, name]) == 0
+    assert prepare.call_args.args[1] == [name]
+
+
+def test_include_optional_requires_suspects() -> None:
+    with pytest.raises(SystemExit, match='--include-optional requires --suspects'):
+        deploy.main(['--release-only', '--include-optional'])
+
+
+def test_release_only_with_optional_projects_selects_the_full_set() -> None:
+    with (
+        mock.patch.object(deploy.machine_role, 'require_provisioning_machine'),
+        mock.patch.object(deploy, 'prepare_releases', return_value=0) as prepare,
+    ):
+        assert deploy.main(['--release-only', '--suspects', '--include-optional']) == 0
+    assert prepare.call_args.args[1] == [*releases.SUSPECTS, 'cntrl', 'tuney']
 
 
 def test_explicit_cntrl_release_resolves_its_dependencies(tmp_path: Path) -> None:

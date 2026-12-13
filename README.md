@@ -62,13 +62,14 @@ files such as local media can stay in the checkout.
 | `showco deploy --release-dry --suspects` | Preview the dependency order, proposed versions, source changes and blockers offline. |
 | `showco deploy --update-only --suspects` | Use existing releases, test changes and push dependency commits. |
 | `showco deploy --release-only --suspects` | Update and release each project before moving on to its consumers. |
+| `showco deploy --release-only --suspects --include-optional` | Update and release the full set, including cntrl and tuney. |
 | `showco deploy --release` | Release the deployment projects and their dependencies, then deploy after all succeed. |
 
-`--suspects` selects 16 projects and leaves out cntrl and slyde. To release cntrl
-and its dependencies, run `showco deploy --release-only cntrl`. You can also
-select cntrl for `--release-dry` and `--update-only`. Omit `--suspects` and
-repository names for the default deployment set. Use `--push` or `--sync`
-separately if you intend to publish local history.
+`--suspects` selects the default projects. Add `--include-optional` to include
+cntrl and tuney in a release, preview, or dependency update. To release tuney
+and its dependencies by themselves, run `showco deploy --release-only tuney`.
+Omit `--suspects` and repository names for the default deployment set.
+Use `--push` or `--sync` separately if you intend to publish local history.
 
 For each provider showCo checks the stable `vX.Y.Z` tag on origin and
 looks for a file for that exact version on PyPI that hasn't been yanked.
