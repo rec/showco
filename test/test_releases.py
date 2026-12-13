@@ -166,8 +166,12 @@ def test_release_only_publishes_and_stops_before_deployment(tmp_path: Path) -> N
 
 
 def test_release_dry_prints_versions_without_preparing_repos_or_pi(
+    tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    log = tmp_path / '.local/state/showco/releases/release.log'
+    log.parent.mkdir(parents=True)
+    log.write_text('previous run')
     planned = releases.ReleasePlan(
         program=update.Program(name='reccy', directory=Path('reccy'), service_names=[]),
         head='version',
@@ -175,6 +179,7 @@ def test_release_dry_prints_versions_without_preparing_repos_or_pi(
         next_version='1.3.0',
     )
     with (
+        mock.patch.object(Path, 'home', return_value=tmp_path),
         mock.patch.object(deploy.machine_role, 'require_provisioning_machine'),
         mock.patch.object(deploy.provision, 'resolved_config') as resolve,
         mock.patch.object(releases.dependency_update, 'require_clean_main'),
@@ -187,12 +192,16 @@ def test_release_dry_prints_versions_without_preparing_repos_or_pi(
     prepare.assert_not_called()
     publish.assert_not_called()
     resolve.assert_not_called()
+    assert log.read_text() == 'previous run'
 
 
-def test_release_planning_failure_is_saved_in_a_run_log(
+def test_release_planning_failure_overwrites_previous_log(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     details = 'git fetch failed\nCounting objects: 15\nfatal: remote connection refused'
+    log = tmp_path / '.local/state/showco/releases/release.log'
+    log.parent.mkdir(parents=True)
+    log.write_text('previous run')
     with (
         mock.patch.object(Path, 'home', return_value=tmp_path),
         mock.patch.object(deploy.machine_role, 'require_provisioning_machine'),
@@ -200,15 +209,14 @@ def test_release_planning_failure_is_saved_in_a_run_log(
         pytest.raises(SystemExit, match='Release run failed. See') as error,
     ):
         deploy.main(['--release-only'])
-    [report] = (tmp_path / '.local/state/showco/releases').glob('*/errors.txt')
-    log = report.with_name('commands.log')
     output = capsys.readouterr().out
-    assert str(report) in output
-    assert str(report) in str(error.value)
+    assert list(log.parent.iterdir()) == [log]
+    assert str(log) in output
+    assert str(log) in str(error.value)
     assert details in log.read_text()
-    assert details not in output
-    assert 'fatal: remote connection refused' in report.read_text()
-    assert 'Counting objects' not in report.read_text()
+    assert 'previous run' not in log.read_text()
+    assert 'fatal: remote connection refused' in output
+    assert 'Counting objects' not in output
 
 
 def test_release_continues_to_deployment_after_publishing() -> None:

@@ -167,7 +167,6 @@ def execute(
     run_command: update.RunCommand,
     output: TextIO,
     log: IO[str],
-    errors: IO[str],
     *,
     update_only: bool = False,
 ) -> bool:
@@ -246,33 +245,31 @@ def execute(
                 print(f'{name}: unchanged', file=output)
         except (OSError, ValueError) as error:
             failed.append(name)
-            report_failure(name, error, log, errors)
-            print(f'{name}: failed (see release errors)', file=output, flush=True)
+            report_failure(name, error, log, output)
     if blocked_projects:
         print('\nBlocked projects', file=output)
         for name, providers in blocked_projects.items():
             message = f'{name}: blocked by {", ".join(providers)}'
             print(message, file=output)
             print(message, file=log)
-            print(message, file=errors)
     if failed:
         print(f'Failed projects: {", ".join(failed)}', file=output)
     return not failed
 
 
 def report_failure(
-    project: str, error: BaseException, log: IO[str], errors: IO[str]
+    project: str, error: BaseException, log: IO[str], output: TextIO
 ) -> None:
     message = str(error)
     print(f'\n{project}: {message}', file=log, flush=True)
     first, _, details = message.partition('\n')
-    print(f'\n{project}: {first}', file=errors)
+    print(f'{project}: {first}', file=output)
     diagnostics = dict.fromkeys(
         line.strip() for line in details.splitlines() if DIAGNOSTIC.match(line.strip())
     )
     for line in list(diagnostics)[:6]:
-        print(f'  {line[:500]}', file=errors)
-    errors.flush()
+        print(f'  {line[:500]}', file=output)
+    output.flush()
 
 
 def confirm_release(

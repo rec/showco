@@ -1,9 +1,8 @@
 from __future__ import annotations
 
+import os
 import sys
-from datetime import datetime
 from pathlib import Path
-from tempfile import mkdtemp
 from typing import Literal
 
 import tyro
@@ -306,19 +305,12 @@ def prepare_releases(options: provision.DeployOptions, selected: list[str]) -> i
             return 0
         log_directory = Path.home() / '.local/state/showco/releases'
         log_directory.mkdir(parents=True, exist_ok=True)
-        run_directory = Path(
-            mkdtemp(dir=log_directory, prefix=f'{datetime.now():%Y-%m-%d_%H-%M-%S}_')
-        )
-        log_path = run_directory / 'commands.log'
-        errors_path = run_directory / 'errors.txt'
-        with (
-            log_path.open('w', encoding='utf-8') as log,
-            errors_path.open('w', encoding='utf-8') as errors,
-        ):
+        log_path = log_directory / 'release.log'
+        descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, 'w', encoding='utf-8') as log:
             action = 'Dependency update' if options.update_only else 'Release run'
-            print(f'{action} started. Errors: {errors_path}', flush=True)
+            print(f'{action} started. Log: {log_path}', flush=True)
             print(f'{action} for {", ".join(selected)}', file=log, flush=True)
-            print(f'Full command output: {log_path}', file=errors, flush=True)
             try:
                 plans = releases.plan_releases(
                     selected,
@@ -332,14 +324,13 @@ def prepare_releases(options: provision.DeployOptions, selected: list[str]) -> i
                     run_command,
                     sys.stdout,
                     log,
-                    errors,
                     update_only=options.update_only,
                 )
             except (OSError, ValueError) as error:
-                releases.report_failure(action, error, log, errors)
-                sys.exit(f'{action} failed. See {errors_path}')
+                releases.report_failure(action, error, log, sys.stdout)
+                sys.exit(f'{action} failed. See {log_path}')
             result = 'complete' if ok else 'failed'
-            print(f'{action} {result}. Errors: {errors_path}', flush=True)
+            print(f'{action} {result}. Log: {log_path}', flush=True)
             return int(not ok)
     except (OSError, ValueError) as error:
         sys.exit(f'ERROR: {error}')

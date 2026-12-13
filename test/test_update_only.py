@@ -26,9 +26,8 @@ def test_update_only_uses_all_suspects_without_provisioning(
         config.assert_not_called()
         assert refresh.call_args.kwargs['update_only']
         assert publish.call_args.kwargs['update_only']
-    [report] = (tmp_path / '.local/state/showco/releases').glob('*/errors.txt')
-    log = report.with_name('commands.log')
-    assert str(report) in capsys.readouterr().out
+    log = tmp_path / '.local/state/showco/releases/release.log'
+    assert str(log) in capsys.readouterr().out
     assert log.read_text().startswith('Dependency update for ')
 
 

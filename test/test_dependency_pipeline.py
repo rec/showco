@@ -59,7 +59,6 @@ class Pipeline:
         self.failed_release = ''
         self.output = StringIO()
         self.log = StringIO()
-        self.errors = StringIO()
 
     def execute(self, *projects: str, update_only: bool = False) -> bool:
         with (
@@ -75,7 +74,6 @@ class Pipeline:
                 self.command,
                 self.output,
                 self.log,
-                self.errors,
                 update_only=update_only,
             )
 
@@ -289,12 +287,11 @@ def test_failure_leaves_consumer_alone_and_continues_elsewhere(
     assert 'recs: blocked by ufor' in progress
     assert 'dvice: released 1.2.4' in progress
     assert 'successful publisher output' not in progress
-    assert 'ufor: failed (see release errors)' in progress
+    assert failures.splitlines()[0] in progress
     assert 'Failed projects: ufor' in progress
     assert 'upload failed' not in progress
     assert 'incompatible dependency' not in progress
-    assert 'ufor:' in pipeline.errors.getvalue()
-    assert 'building distribution' not in pipeline.errors.getvalue()
+    assert 'building distribution' not in progress
     assert 'recs:' not in failures
     assert failures.startswith('ufor: ')
     assert ('dvice', '1.2.4') in pipeline.published
@@ -316,9 +313,9 @@ def test_failure_leaves_consumer_alone_and_continues_elsewhere(
         assert pipeline.published.count(('ufor', '1.2.4')) == 1
 
 
-def test_release_error_report_keeps_diagnostics_without_build_progress() -> None:
+def test_release_output_shows_diagnostics_without_build_progress() -> None:
     log = StringIO()
-    errors = StringIO()
+    output = StringIO()
     progress = '18 INFO: Processing module hook\n' * 1000
     diagnostics = (
         'error[E0432]: unresolved import\n'
@@ -327,10 +324,10 @@ def test_release_error_report_keeps_diagnostics_without_build_progress() -> None
     )
     detail = progress + diagnostics + diagnostics
     releases.report_failure(
-        'recs', ValueError(f'Build failed (exit 1)\n{detail}'), log, errors
+        'recs', ValueError(f'Build failed (exit 1)\n{detail}'), log, output
     )
     assert detail in log.getvalue()
-    assert errors.getvalue().strip().splitlines() == [
+    assert output.getvalue().strip().splitlines() == [
         'recs: Build failed (exit 1)',
         '  error[E0432]: unresolved import',
         '  FAILED test/test_cli.py::test_help',
