@@ -172,15 +172,19 @@ def execute(
     script = None if update_only else which('release.py')
     if not update_only and not script:
         raise ValueError('release.py must be available on PATH')
-    failed = set()
+    errors: dict[str, str] = {}
+    blocked_projects: dict[str, list[str]] = {}
     available: dict[str, str] = {}
     needed = {n for p in plans for n in p.dependencies}
     for item in plans:
         program = item.program
         name = program.name
+        if blocked := [
+            n for n in item.dependencies if n in errors or n in blocked_projects
+        ]:
+            blocked_projects[name] = sorted(blocked)
+            continue
         try:
-            if blocked := failed.intersection(item.dependencies):
-                raise ValueError('blocked by ' + ', '.join(sorted(blocked)))
             if item.review:
                 raise ValueError(', '.join(item.review))
             dependency_update.require_clean_main(
@@ -203,15 +207,26 @@ def execute(
                     f'Releasing {name} {version} -> {proposed}', file=output, flush=True
                 )
                 result = run(
-                    [script, part, '--publish'], cwd=program.directory, check=False
+                    [script, part, '--publish'],
+                    cwd=program.directory,
+                    check=False,
+                    capture_output=True,
+                    text=True,
                 )
                 if result.returncode:
-                    raise ValueError(f'release failed (exit {result.returncode})')
+                    details = '\n'.join(
+                        s.strip()
+                        for s in (result.stdout, result.stderr)
+                        if s and s.strip()
+                    )
+                    message = f'release failed (exit {result.returncode})'
+                    raise ValueError(f'{message}\n{details}' if details else message)
                 version = project_version(program.directory)
                 if version != proposed:
                     raise ValueError(f'release.py did not set version {proposed}')
                 confirm_release(program, version, run_command)
                 available[name] = version
+                print(f'{name}: released {version}', file=output)
             elif update_only and name in needed and name not in available:
                 latest = latest_release(program, run_command)
                 verify_published(name, latest)
@@ -219,9 +234,17 @@ def execute(
             if not updated and not (script and proposed):
                 print(f'{name}: unchanged', file=output)
         except (OSError, ValueError) as error:
+            errors[name] = str(error)
+            print(f'{name}: failed (details at end)', file=output, flush=True)
+    if blocked_projects:
+        print('\nBlocked projects', file=output)
+        for name, providers in blocked_projects.items():
+            print(f'{name}: blocked by {", ".join(providers)}', file=output)
+    if errors:
+        print('\nFailures', file=output)
+        for name, error in errors.items():
             print(f'{name}: {error}', file=output)
-            failed.add(name)
-    return not failed
+    return not errors
 
 
 def confirm_release(

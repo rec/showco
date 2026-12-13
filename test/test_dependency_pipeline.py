@@ -102,11 +102,20 @@ class Pipeline:
         return CompletedProcess(command, 0, '', '')
 
     def publish(
-        self, args: list[str], *, cwd: Path, check: bool
+        self,
+        args: list[str],
+        *,
+        cwd: Path,
+        check: bool,
+        capture_output: bool,
+        text: bool,
     ) -> CompletedProcess[str]:
         assert args[0] == '/fake/release.py' and args[2] == '--publish'
+        assert capture_output and text
         if cwd.name == self.failed_release:
-            return CompletedProcess(args, 3)
+            return CompletedProcess(
+                args, 3, 'building distribution\n', 'upload failed\n'
+            )
         old = releases.project_version(cwd)
         version = releases.bump(old, args[1])
         path = cwd / 'pyproject.toml'
@@ -116,7 +125,7 @@ class Pipeline:
         git(cwd, 'commit', '-am', f'Release v{version}')
         git(cwd, 'push', 'origin', 'main')
         self.published.append((cwd.name, version))
-        return CompletedProcess(args, 0)
+        return CompletedProcess(args, 0, 'successful publisher output\n', '')
 
     def package(self, url: str, *, timeout: int) -> BytesIO:
         name, version = url.split('/')[-3:-1]
@@ -237,15 +246,24 @@ def test_failure_leaves_consumer_alone_and_continues_elsewhere(
         git(provider, 'commit', '--allow-empty', '-m', 'Unpublished work')
     before = (provider / 'uv.lock').read_bytes()
     assert not pipeline.execute('recs', 'dvice'), pipeline.output.getvalue()
-    assert 'recs: blocked by ufor' in pipeline.output.getvalue()
+    progress, failures = pipeline.output.getvalue().split('\nFailures\n')
+    assert 'recs: blocked by ufor' in progress
+    assert 'dvice: released 1.2.4' in progress
+    assert 'successful publisher output' not in progress
+    assert 'recs:' not in failures
+    assert failures.startswith('ufor: ')
     assert ('dvice', '1.2.4') in pipeline.published
     assert git(consumer, 'rev-list', '--count', 'HEAD') == '1'
     if failure == 'release':
-        assert 'release failed (exit 3)' in pipeline.output.getvalue()
+        assert failures == (
+            'ufor: release failed (exit 3)\nbuilding distribution\nupload failed\n'
+        )
         pipeline.failed_release = ''
         assert pipeline.execute('recs'), pipeline.output.getvalue()
         assert ('ufor', '1.2.4') in pipeline.published
     elif failure != 'pypi':
+        if failure == 'tests':
+            assert failures.endswith('incompatible dependency\n')
         assert (provider / 'uv.lock').read_bytes() == before
         assert git(provider, 'rev-list', '--count', 'origin/main') == '1'
     else:

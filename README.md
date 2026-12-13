@@ -83,6 +83,8 @@ pytest, Ruff and ty, plus Cargo checks and tests for Rust workspaces.
 Only changed manifests and locks are committed and pushed. The offline
 preview cannot predict newly available external versions.
 The release script builds packages for PyPI from the release tag.
+If a project fails, independent projects continue. The run ends with the
+blocked projects and details of each failure.
 
 `release.py` publishes a patch for dependency changes alone and a minor
 release for other pending commits. Decide major versions and release
