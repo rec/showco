@@ -24,7 +24,9 @@ class BundleOptions(BaseModel, frozen=True):
 
 def main(argv: list[str] | None = None) -> int:
     machine_role.require_target_machine('showco bundle')
-    options = tyro.cli(BundleOptions, args=sys.argv[1:] if argv is None else argv)
+    options = tyro.cli(
+        BundleOptions, prog='showco bundle', args=sys.argv[1:] if argv is None else argv
+    )
     destination = create_bundle(options.output_directory)
     print(destination)
     return 0

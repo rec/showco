@@ -21,6 +21,7 @@ class PanelOptions(BaseModel, frozen=True):
 def main(argv: list[str] | None = None) -> int:
     options = tyro.cli(
         PanelOptions,
+        prog='showco panel',
         args=argv,
         description='Open the target panel through SSH; Ctrl-C closes the tunnel',
     )

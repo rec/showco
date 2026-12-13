@@ -27,7 +27,12 @@ class StreamoHealthOptions(BaseModel, frozen=True):
 
 def health_main(argv: list[str] | None = None) -> int:
     machine_role.require_target_machine('showco run streamo-health')
-    tyro.cli(StreamoHealthOptions, args=argv, description='Check streamO health')
+    tyro.cli(
+        StreamoHealthOptions,
+        prog='showco run streamo-health',
+        args=argv,
+        description='Check streamO health',
+    )
     status = StreamoClient().status()
     if status.service.state == 'connected':
         return 0

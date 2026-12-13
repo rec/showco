@@ -124,7 +124,7 @@ def image_paths(paths: list[Path]) -> list[Path]:
 
 
 def main() -> int:
-    options = tyro.cli(Options)
+    options = tyro.cli(Options, prog='preview-images.py')
     try:
         paths = image_paths(options.images)
     except OSError as error:

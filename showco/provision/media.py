@@ -612,7 +612,7 @@ def stream_media_configuration(
 
 
 def main() -> None:
-    options = tyro.cli(StreamMediaOptions)
+    options = tyro.cli(StreamMediaOptions, prog='python -m showco.provision.media')
     path = options.config_path.expanduser()
     try:
         text = path.read_text() if path.exists() else ''

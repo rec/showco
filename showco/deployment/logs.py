@@ -32,6 +32,7 @@ class ClearLogsOptions(BaseModel, frozen=True):
 def clear_main(argv: list[str] | None = None) -> int:
     tyro.cli(
         ClearLogsOptions,
+        prog='showco clear-logs',
         args=sys.argv[1:] if argv is None else argv,
         description='Clear managed service log files on the showCo target',
     )
@@ -52,6 +53,7 @@ def clear_main(argv: list[str] | None = None) -> int:
 def main(argv: list[str] | None = None) -> int:
     options = tyro.cli(
         LogsOptions,
+        prog='showco logs',
         args=sys.argv[1:] if argv is None else argv,
         description='Fetch user service logs from the showCo target machine',
     )

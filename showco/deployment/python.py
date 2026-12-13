@@ -23,6 +23,7 @@ class PythonOptions(BaseModel, frozen=True):
 def main(argv: list[str] | None = None) -> int:
     options = tyro.cli(
         PythonOptions,
+        prog='showco python',
         args=sys.argv[1:] if argv is None else argv,
         description='Run Python source in the showCo target environment',
     )

@@ -38,6 +38,7 @@ def main(argv: list[str] | None = None) -> int:
             'validate-token': validate_token_command,
         },
         args=argv,
+        prog='showco streamo',
         description='Manage showCo stream OAuth tokens',
         sort_subcommands=True,
     )

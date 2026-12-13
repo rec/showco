@@ -379,6 +379,7 @@ def main(argv: list[str] | None = None) -> int:
     machine_role.require_target_machine('showco cable-test')
     options = tyro.cli(
         CableTestOptions,
+        prog='showco cable-test',
         args=argv,
         description='Test X18 analog cables between AUX sends and inputs',
     )

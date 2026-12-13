@@ -23,6 +23,7 @@ class ReportOptions(BaseModel, frozen=True):
 def main(argv: list[str] | None = None) -> int:
     options, selectors = tyro.cli(
         ReportOptions,
+        prog='showco report',
         args=argv,
         description='Report the newest show with more than one minute of '
         'captured audio. '

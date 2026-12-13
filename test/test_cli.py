@@ -86,6 +86,21 @@ class CliTests(unittest.TestCase):
 
         deploy.assert_called_once_with(['recs'])
 
+    def test_subcommand_help_uses_public_command_name(self) -> None:
+        for command in ('deploy', 'run', 'bundle', 'logs'):
+            terminal = StringIO()
+            with (
+                self.subTest(command=command),
+                patch.object(sys, 'argv', ['/example/.venv/bin/showco', command, '-h']),
+                patch.object(cli.machine_role, 'require_target_machine'),
+                redirect_stdout(terminal),
+                self.assertRaises(SystemExit) as stopped,
+            ):
+                cli.main()
+            self.assertEqual(stopped.exception.code, 0)
+            self.assertIn(f'usage: showco {command} ', terminal.getvalue())
+            self.assertNotIn('/example/.venv/bin/showco', terminal.getvalue())
+
     def test_failed_command_displays_and_saves_only_latest_diagnostics(self) -> None:
         terminal = StringIO()
         errors = StringIO()

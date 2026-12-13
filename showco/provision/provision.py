@@ -115,6 +115,7 @@ class DeployOptions(BaseModel, frozen=True):
 def render_main(arguments: list[str]) -> int:
     options = tyro.cli(
         RenderOptions,
+        prog='showco render',
         args=arguments,
         description='Render and validate the movie locally',
     )

@@ -56,4 +56,4 @@ def run(config_path: Path) -> int:
 
 if __name__ == '__main__':
     logging.basicConfig(level=logging.INFO)
-    raise SystemExit(run(tyro.cli(Options).config))
+    raise SystemExit(run(tyro.cli(Options, prog='pi-streamo-loopback.py').config))

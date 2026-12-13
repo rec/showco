@@ -19,7 +19,9 @@ class StreamoConfigOptions(BaseModel, frozen=True):
 
 
 def main(argv: list[str] | None = None) -> int:
-    options = tyro.cli(StreamoConfigOptions, args=argv)
+    options = tyro.cli(
+        StreamoConfigOptions, prog='showco run streamo-config', args=argv
+    )
     convert_twitcho_config(options.source, options.target)
     return 0
 

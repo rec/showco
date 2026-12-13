@@ -251,5 +251,5 @@ def sample_capture(
 
 
 if __name__ == '__main__':
-    options = tyro.cli(Options)
+    options = tyro.cli(Options, prog='pi-capture-headroom.py')
     monitor(options.substream, guard_loopback=options.guard_loopback)

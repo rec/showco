@@ -238,6 +238,7 @@ def run_command(arguments: list[str]) -> int:
         return config.main(arguments[1:])
     options = tyro.cli(
         WebUiOptions,
+        prog='showco run',
         args=arguments,
         description='Run the showCo web UI',
     )

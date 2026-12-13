@@ -32,6 +32,7 @@ def main(argv: list[str] | None = None) -> int:
     machine_role.require_provisioning_machine('showco prepare-card')
     options = tyro.cli(
         PrepareCardOptions,
+        prog='showco prepare-card',
         args=argv,
         description='Prepare an Imager-written Raspberry Pi OS card for showCo',
     )

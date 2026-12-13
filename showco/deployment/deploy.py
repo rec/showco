@@ -15,6 +15,7 @@ from .repositories import DEFAULT_AUTOSQUASH_LIMIT
 def main(argv: list[str] | None = None) -> int:
     options = tyro.cli(
         provision.DeployOptions,
+        prog='showco deploy',
         args=argv,
         description='Provision or update the show-control target',
     )

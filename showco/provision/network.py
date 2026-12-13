@@ -61,7 +61,10 @@ class NetworkConfigOptions(BaseModel, frozen=True):
 def main(argv: list[str] | None = None) -> int:
     machine_role.require_target_machine('showco run network-config')
     options = tyro.cli(
-        NetworkConfigOptions, args=argv, description='Configure Raspberry Pi Wi-Fi'
+        NetworkConfigOptions,
+        args=argv,
+        description='Configure Raspberry Pi Wi-Fi',
+        prog='showco run network-config',
     )
     return configure_network_from_paths(options)
 
